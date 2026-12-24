@@ -156,6 +156,24 @@ test('a release that wins against a decline is not reported as declined', async 
   state.onSend = (to) => { to.tail = [...to.tail, TAKEN, CLOSED] }
   assert.equal(await code(bridge.decline(asked.id)), 'released')
 })
+test('a decline is only reported once the terminal closed', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ lane: { a: asked } })
+  await bridge.tick()
+  state.onSend = (to) => { to.tail = [...to.tail, REJECTED] }
+  assert.equal(await code(bridge.decline(asked.id)), 'undeclined', 'it only refused the answer of someone else')
+  state.onSend = () => { state.mute.add('lane') }
+  assert.equal(await code(bridge.decline(asked.id)), 'undeclined', 'sent, but how it ended is unknown')
+  state.mute.clear()
+  state.onSend = (to) => { to.tail = [...to.tail, CLOSED]; throw new Error('timeout') }
+  assert.equal(await code(bridge.decline(asked.id)), 'ok')
+})
+test('an expired request whose terminal stays listed does not come back', async () => {
+  const { state, bridge } = setup({ lane: { a: request() } })
+  await bridge.tick()
+  state.time += 320_000
+  for (let i = 0; i < 2; i++) { await bridge.tick(); assert.equal(bridge.open().length, 0) }
+})
 test('a host that goes away does not give its request more time, and a renamed one shows its new name', async () => {
   const asked = request()
   const host = { kind: 'environment', name: 'staging', id: 'x' }

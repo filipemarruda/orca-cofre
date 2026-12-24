@@ -1,5 +1,5 @@
 // Panel <-> worker contract. Nothing the worker sends carries a value.
-export type Failure = 'gone' | 'released' | 'changed' | 'busy' | 'no-value' | 'too-long' | 'unreachable' | 'rejected' | 'unconfirmed' | 'failed'
+export type Failure = 'gone' | 'released' | 'changed' | 'busy' | 'no-value' | 'too-long' | 'unreachable' | 'rejected' | 'unconfirmed' | 'undeclined' | 'failed'
 export type Answer = { ok: true; notSaved?: boolean } | { ok: false; error: Failure }
 export type Pending = {
   id: string; host: string; name: string; why: string; command: string; cwd: string; path: string[]

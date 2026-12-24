@@ -71,7 +71,7 @@ do agente, ou cole o texto no seu `AGENTS.md`.
 - O valor é uma linha de até 8 KB. Espaços em volta dele são removidos. Para um arquivo de chave, guarde o
   base64 dele e decodifique no comando.
 - O comando, a pasta e o `PATH` juntos podem ter cerca de 10 KB. Ponha um comando maior em um script.
-- Testado no Linux e no WSL. No macOS deve funcionar, mas ainda não foi testado.
+- Usado no Linux e no WSL. No macOS o comando passa nos mesmos testes, mas ninguém o usou com o app ainda.
 - O comando recebe o `PATH` e a pasta do agente, mas não as outras variáveis nem a entrada padrão. Para
   passar uma variável, coloque no comando, onde você a vê: `-- env AWS_PROFILE=dev aws s3 ls`.
 

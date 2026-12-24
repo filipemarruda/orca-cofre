@@ -84,12 +84,16 @@ export function start(orca: OrcaWorkerApi, run: RunOrca, wait?: number): void {
     if (Buffer.byteLength(use) > MAX_VALUE_BYTES) throw new BridgeError('too-long')
     await bridge.release(id, use)
     if (value === null || !save) return { ok: true }
+    const known = (await savedNames().catch(() => [name])).includes(name)
     try {
       // In this order, a failure never leaves a value that the panel does not list.
       await orca.storage.set(SAVED + name, true)
       await orca.secrets.set(name, use)
       return { ok: true }
-    } catch { return { ok: true, notSaved: true } } // the command already has the value
+    } catch { // the command already has the value
+      if (!known) await orca.storage.delete(SAVED + name).catch(report) // nor a name without a value
+      return { ok: true, notSaved: true }
+    }
   }))
   orca.panels.handle('cofre.decline', ({ id }) => answer(id, async () => { await bridge.decline(id); return { ok: true } }))
   orca.panels.handle('cofre.forget', ({ name }) => answer(name, async () => {

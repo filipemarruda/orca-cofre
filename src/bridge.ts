@@ -84,6 +84,7 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
       // Counted from now, not from the host's clock, which may differ from ours.
       const until = deadlines.get(id) ?? now() + seen.request.seconds * 1000
       deadlines.set(id, until)
+      if (now() > until + GRACE_MS) return // expired, though its terminal is still listed
       open.set(id, { id, host, handle, seen, until, reachable: true })
     }))
   }
@@ -121,12 +122,12 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
     throw new BridgeError(before.taken ? 'released' : 'gone')
   }
 
-  /** What the terminal says once it reacts to an answer; null when it never does. */
-  async function outcome(request: OpenRequest, before: Announcement): Promise<Announcement | null> {
+  /** What the terminal says once it ended, or refused an answer after `rejections` others; null when it never does. */
+  async function outcome(request: OpenRequest, rejections = Infinity): Promise<Announcement | null> {
     for (let i = 0; i < CONFIRM_TRIES; i++) {
       await new Promise((resolve) => { setTimeout(resolve, wait) })
       const seen = await look(request)
-      if (seen && (seen.taken || seen.closed || seen.rejections > before.rejections)) return seen
+      if (seen && (seen.taken || seen.closed || seen.rejections > rejections)) return seen
     }
     return null
   }
@@ -141,7 +142,7 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
       if (error instanceof BridgeError) throw error
       log(error) // a timeout: the value may have arrived all the same
     }
-    const after = await outcome(request, before)
+    const after = await outcome(request, before.rejections)
     if (!after) throw new BridgeError('unconfirmed')
     if (after.taken) return settle(id)
     if (!after.closed) throw new BridgeError('rejected')
@@ -149,11 +150,12 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
     throw new BridgeError('gone')
   }
   async function decline(id: string): Promise<void> {
-    const { request, before } = await waiting(id)
-    const sent = await run('terminal send', ['--terminal', request.handle, '--text', '\x03', ...request.host.selector]).catch(log)
-    if (!sent?.send.accepted) throw new BridgeError('unreachable')
-    const after = await outcome(request, before)
-    if (!after) throw new BridgeError('unreachable')
+    const { request } = await waiting(id)
+    // As in `release`, a send that fails may have arrived all the same.
+    const sent = await run('terminal send', ['--terminal', request.handle, '--text', '\x03', ...request.host.selector]).catch((error) => { log(error); return null })
+    if (sent && !sent.send.accepted) throw new BridgeError('unreachable')
+    const after = await outcome(request)
+    if (!after) throw new BridgeError('undeclined')
     settle(id)
     if (after.taken) throw new BridgeError('released') // someone released it at the same moment
   }

@@ -69,14 +69,14 @@ skills folder, or paste its text into your `AGENTS.md`.
 - A value is one line of up to 8 KB. Spaces around it are removed. For a key file, save its base64 and
   decode it in the command.
 - The command, its folder and `PATH` together can have about 10 KB. Put a longer command in a script file.
-- Tested on Linux and WSL. macOS should work, but was not tested yet.
+- Used on Linux and WSL. On macOS the command passes the same tests, but nobody has used it with the app yet.
 - The command gets the agent's `PATH` and folder, but not its other variables or its standard input. To
   pass a variable, put it in the command, where you can see it: `-- env AWS_PROFILE=dev aws s3 ls`.
 
 ## Develop
 
 ```bash
-npm test                 # the command, in a real terminal (Linux)
+npm test                 # the command, in a real terminal (Linux or macOS; needs python3)
 orca plugin validate .   # the plugin
 orca plugin test .
 orca plugin check .

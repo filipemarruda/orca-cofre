@@ -62,18 +62,21 @@ function findCommand(command, path) {
 function orca(command, args) {
   return new Promise((done, fail) => {
     execFile(command, [...args, '--json'], { timeout: START_MS }, (error, stdout) => {
-      if (error?.code === 'ENOENT') return fail(new Error('the orca command was not found'))
+      if (error?.code === 'ENOENT' || error?.code === 'EACCES') return fail(Object.assign(new Error('the orca command was not found'), { neverRan: true }))
       try { done(orcaResult(stdout)) } catch (refusal) { fail(refusal) }
     })
   })
 }
 
 /** Waits for the terminal's verdict; the terminal, not this process, decides when time is up. */
-async function waitForResult(dir, problem) {
+async function waitForResult(dir, problem, onOpen) {
   const startBy = Date.now() + (problem ? LATE_START_MS : START_MS)
+  let opened = false
   for (;;) {
-    const terminal = readJson(dir, 'terminal.json')
+    let terminal = readJson(dir, 'terminal.json')
+    if (terminal && !opened) { opened = true; onOpen() }
     const gone = terminal ? !alive(terminal.pid) : Date.now() > startBy
+    if (gone) terminal = readJson(dir, 'terminal.json') // read again now that it cannot change: it may have been released since
     const result = readJson(dir, 'result.json') // after the check above: a last result is not missed
     if (result) return result
     if (gone && terminal?.released) {
@@ -104,8 +107,8 @@ async function request(args) {
     const command = `exec ${[process.execPath, self, 'terminal', dir].map(quote).join(' ')}`
     // Orca may report a problem, such as a timeout, about a terminal that did open.
     const problem = await orca(cli, ['terminal', 'create', '--title', TITLE, '--command', command]).then(() => null, (error) => error)
-    if (!problem) say(0, `asked for ${job.name}; waiting for the answer in Orca's Cofre panel`)
-    const result = await waitForResult(dir, problem)
+    if (problem?.neverRan) return say(EXIT.failed, problem.message)
+    const result = await waitForResult(dir, problem, () => say(0, `asked for ${job.name}; waiting for the answer in Orca's Cofre panel`))
     process.stdout.write(result.stdout ?? '')
     process.stderr.write(result.stderr ?? '')
     return say(result.code, `${job.name}: ${result.status}`)
@@ -174,8 +177,9 @@ function terminal(dir) {
     const stderr = collect(child.stderr)
     let closed = false
     output = () => ({ stdout: stdout(job.name, value, closed), stderr: stderr(job.name, value, closed) })
-    // Stopped by a signal, the command may have left the value half printed.
-    child.on('close', (code) => { closed = code !== null && !ended })
+    // Stopped by a signal, the command may have left the value half printed. A wrapper reports that as
+    // an exit code of its own: 124 from `timeout`, 128 and the signal from a shell.
+    child.on('close', (code) => { closed = code !== null && code !== 124 && code <= 128 && !ended })
     child.on('error', (error) => end({ status: `released, but ${command} could not start: ${error.code}`, code: EXIT.unfinished }))
     child.on('exit', (code, signal) => {
       const report = () => end({ code: code ?? 128 + constants.signals[signal],

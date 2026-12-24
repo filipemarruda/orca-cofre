@@ -24,6 +24,8 @@ test('hides the value however a tool wrote it, and nothing around it', () => {
     'mixed case hex': b64(VALUE, 'hex').replace('a', 'A'),
     'base64 in JSON': b64(VALUE).replace(/=+$/, '').replaceAll('/', '\\/').replaceAll('+', '\\u002B'),
     'base64 in a URL': encodeURIComponent(b64(VALUE).replace(/=+$/, '')),
+    'JSON in a URL': encodeURIComponent(JSON.stringify(VALUE)).slice(3, -3),
+    'JSON in a form': new URLSearchParams({ a: JSON.stringify(VALUE) }).toString().slice(5, -3),
     'wrapped base64 in JSON': wrap(b64(VALUE).replace(/=+$/, ''), 20).replaceAll('\n', '\\n')
   }
   for (const [what, text] of Object.entries(shown)) assert.equal(mask('T', VALUE, `<${text}> ${text}`), '<[redacted:T]> [redacted:T]', what)
@@ -56,6 +58,12 @@ test('output cut in the middle of the value leaks no part of it, and keeps the r
     assert.match(mask('T', VALUE, before + form.slice(0, kept), { cut: true }), /^\.{20}\[redacted:T\]=*$/, form.slice(0, kept))
   }
   assert.equal(mask('T', VALUE, 'all fine', { cut: true }), 'all fine')
+})
+test('base64 cut between the two characters of a line break shows no part of the value', () => {
+  assert.equal(mask('T', VALUE, `${b64(VALUE).slice(0, 12)}\r`, { cut: true }), '[redacted:T]')
+})
+test('hides the value however many times it is there', () => {
+  assert.equal(mask('T', 'hunter2', 'hunter2\n'.repeat(131_000)), '[redacted:T]\n'.repeat(131_000))
 })
 test('is fast enough for the most output it can get', () => {
   const started = Date.now()

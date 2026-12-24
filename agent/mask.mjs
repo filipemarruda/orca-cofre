@@ -32,7 +32,7 @@ function rewrite(view, pattern, decode) {
   keep(view.text.length)
   return { text, from: (i) => starts[i], to: (i) => ends[i] }
 }
-const unbroken = (view) => rewrite(view, /\r?\n/g, () => '')
+const unbroken = (view) => rewrite(view, /\r?\n|\r$/g, () => '')
 const fromUrl = (view) => rewrite(view, /(?:%[0-9a-f]{2})+/gi, (hex) => Buffer.from(hex.replaceAll('%', ''), 'hex').toString('utf8'))
 const fromForm = (view) => fromUrl(rewrite(view, /\+/g, () => ' '))
 const fromJson = (view) => rewrite(view, /\\(?:u[0-9a-f]{4}|["\\/bfnrt])/gi, (escape) =>
@@ -75,15 +75,19 @@ function* search(view, needle, { cut, edges = false }) {
 export function mask(name, value, output, { cut = false } = {}) {
   const text = original(output)
   const json = fromJson(text)
+  const url = fromUrl(text)
+  const form = fromForm(text)
   const hex = Buffer.from(value).toString('hex')
   const base64 = new Set(base64Forms(value))
   const ranges = []
-  for (const view of new Set([text, json, fromJson(json), fromUrl(text), fromForm(text)])) {
-    ranges.push(...search(view, value, { cut }))
+  // Not `push(...found)`: each match would be an argument, and a call can only take so many.
+  const add = (found) => { for (const range of found) ranges.push(range) }
+  for (const view of new Set([text, json, fromJson(json), url, form, fromJson(url), fromJson(form)])) {
+    add(search(view, value, { cut }))
     const line = unbroken(view)
     const lower = { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) }
-    ranges.push(...search(lower, hex, { cut }))
-    for (const form of base64) ranges.push(...search(line, form, { cut, edges: true }))
+    add(search(lower, hex, { cut }))
+    for (const part of base64) add(search(line, part, { cut, edges: true }))
   }
 
   let out = ''

@@ -1,6 +1,6 @@
 ---
 name: orca-cofre
-description: Run a command that needs a secret (API token, password, registry login) without seeing it. Use when a command needs a credential you do not have, instead of asking the person to paste it in the chat.
+description: Run a command that needs a secret (API token, password) without seeing it. Use when a command needs a credential you do not have, instead of asking the person to paste it in the chat.
 ---
 
 # Ask for a secret
@@ -16,9 +16,11 @@ masked, and its exit code.
 - Name it like an environment variable: capitals, digits and `_`.
 - Ask for the smallest command that needs the secret, not a shell or a long script.
 - To use the variable inside the command, let the command expand it, in single quotes:
-  `orca-cofre request TOKEN --why "log in" -- sh -c 'printf %s "$TOKEN" | docker login -u me --password-stdin'`
+  `orca-cofre request TOKEN --why "list my repos" -- sh -c 'printf "Authorization: Bearer %s" "$TOKEN" | curl -fsS -H @- https://api.example.com'`
 - Other users of the machine can see a program's arguments. Give it the value by the environment or standard
-  input. For `curl`: `sh -c 'printf "header = \"Authorization: Bearer %s\"" "$TOKEN" | curl -sK - https://api.example.com'`
+  input, as above, never as an argument.
+- Do not use commands that save the credential. `docker login`, for one, writes it to `~/.docker/config.json`
+  unless a credential helper is set up.
 - Only `PATH` and the folder come from your shell. Pass any other variable in the command:
   `-- env AWS_PROFILE=dev aws s3 ls`. There is no standard input.
 - It waits up to 5 minutes (`--timeout SECONDS`). Allow your own tool call at least that long.

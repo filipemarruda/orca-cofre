@@ -141,11 +141,45 @@ test('a stopped command does not show a half-printed value', async () => {
     assert.equal((await run.ended).stdout, 'auth [redacted:TOKEN]')
   }
 })
+test('a value left half printed by a command that then exits by itself is masked', async () => {
+  for (const [end, code] of [['exit 124', 124], ['sh -c "kill -9 \\$\\$"; exit $?', 137]]) {
+    const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', `printf "auth %.12s" "$TOKEN"; ${end}`])
+    run.type(`${seal(VALUE, run.found)}\r`)
+    const ended = await run.ended
+    assert.deepEqual([ended.code, ended.stdout], [code, 'auth [redacted:TOKEN]'])
+  }
+  const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', 'trap "exit 0" TERM; printf "auth %.12s" "$TOKEN"; sleep 30 & wait'])
+  run.type(`${seal(VALUE, run.found)}\r`)
+  await until(() => run.screen().includes('COFRE-TAKEN'), 'the release')
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  run.type('\x03')
+  assert.equal((await run.ended).stdout, 'auth [redacted:TOKEN]')
+})
+test('a terminal killed after the release and before the command is not called untouched', async () => {
+  const home = mkdtempSync(join(root, 'run-'))
+  const orca = join(home, 'orca')
+  // Stands in for that terminal: it leaves only the record of the release, by a process that is gone.
+  writeFileSync(orca, `#!${process.execPath}
+const fs = require('node:fs'); const { spawnSync } = require('node:child_process')
+const dir = fs.readdirSync(${JSON.stringify(home)}).find((name) => name.startsWith('orca-cofre-'))
+fs.writeFileSync(${JSON.stringify(home)} + '/' + dir + '/terminal.json', JSON.stringify({ pid: spawnSync('true').pid, released: true }))
+console.log('{"ok":true,"result":{}}')`)
+  chmodSync(orca, 0o755)
+  const child = spawn(process.execPath, [script, 'request', 'TOKEN', '--why', 'x', '--', 'true'], { env: { ...process.env, ORCA_CLI_COMMAND: orca, TMPDIR: home } })
+  assert.equal(await new Promise((resolve) => child.on('close', resolve)), 123)
+})
+test('without an orca command it fails at once', async () => {
+  const started = Date.now()
+  const child = spawn(process.execPath, [script, 'request', 'TOKEN', '--why', 'x', '--', 'true'], { env: { ...process.env, ORCA_CLI_COMMAND: '/nonexistent' } })
+  assert.equal(await new Promise((resolve) => child.on('close', resolve)), 125)
+  assert.ok(Date.now() - started < 4000)
+})
 test('a terminal that Orca reported as failed but did open still counts', async () => {
   const run = await ask(['TOKEN', '--why', 'test', '--', 'echo', 'ran'], {}, { ok: false, error: { message: 'runtime_timeout' } })
   run.type(`${seal(VALUE, run.found)}\r`)
-  const { code, stdout } = await run.ended
+  const { code, stdout, stderr } = await run.ended
   assert.deepEqual([code, stdout], [0, 'ran\n'])
+  assert.match(stderr, /waiting for the answer/)
 })
 test('a release just before the deadline is not cut by it', async () => {
   const run = await ask(['TOKEN', '--why', 'test', '--timeout', '2', '--', 'sh', '-c', 'sleep 3; echo done'])
