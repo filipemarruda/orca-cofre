@@ -49,23 +49,28 @@ do agente, ou cole o texto no seu `AGENTS.md`.
 - O valor fica fora da conversa, do contexto do agente e do histórico do terminal.
 - Ele viaja criptografado para uma chave criada só para aquele pedido. A chave está ligada ao comando
   que você viu: se o comando mudar, o valor não abre.
-- Você aprova o arquivo exato que roda (`/usr/bin/npm`, não só `npm`).
+- Você vê o arquivo exato que roda (`/usr/bin/npm`, não só `npm`) e o `PATH` com que ele roda.
 - O valor é mascarado na saída do comando, também em base64, hexadecimal, URL e JSON.
 
 ## O que ele não protege
 
 - **O comando recebe o segredo.** Se você liberar para um comando que envia ou grava o valor, ele saiu.
-  Leia o comando. Se ele roda um script, o script pode fazer qualquer coisa.
+  Leia o comando. Se ele roda um script, o script pode fazer qualquer coisa. Os programas
+  que ele chama pelo nome vêm do `PATH`: abra **PATH com que ele roda** se puder haver ali uma pasta
+  em que você não confia.
 - **Não é uma sandbox.** Outro processo do mesmo usuário naquela máquina pode ler o ambiente de um
   comando em execução, ou criar um pedido que parece verdadeiro.
-- A máscara cobre codificações comuns. Um comando que transforme o valor de outro jeito pode revelá-lo,
-  e em um valor de várias linhas, uma linha com menos de 6 caracteres não é mascarada sozinha.
+- A máscara cobre codificações comuns. Um comando que transforme o valor de outro jeito pode revelá-lo.
+  Um valor com menos de uns 7 caracteres não é mascarado dentro de um base64 maior, como um cabeçalho Basic.
 
 ## Limites
 
 - O Orca precisa estar aberto; um servidor sem janela não mostra o painel.
 - Agentes em shells nativos do Windows não são suportados. Use o WSL.
-- O valor pode ter até 8 KB. Espaços em volta dele são removidos.
+- O valor é uma linha de até 8 KB. Espaços em volta dele são removidos. Para um arquivo de chave, guarde o
+  base64 dele e decodifique no comando.
+- O comando, a pasta e o `PATH` juntos podem ter cerca de 10 KB. Ponha um comando maior em um script.
+- Testado no Linux e no WSL. No macOS deve funcionar, mas ainda não foi testado.
 - O comando recebe o `PATH` e a pasta do agente, mas não as outras variáveis nem a entrada padrão. Para
   passar uma variável, coloque no comando, onde você a vê: `-- env AWS_PROFILE=dev aws s3 ls`.
 

@@ -1,29 +1,31 @@
 // Finds open requests on this machine and every paired host, and answers them, through the Orca CLI.
-import { findRequest, requestId, seal, TITLE, type Announcement } from '../agent/protocol.mjs'
+import { findRequest, LINGER_MS, requestId, seal, TITLE, type Announcement } from '../agent/protocol.mjs'
 import type { RunOrca } from './orca-cli'
 import type { Failure } from './protocol'
 
 const RETRY_MS = 3000
 const MAX_RETRY_MS = 60_000
 const HOSTS_MS = 30_000
-const CONFIRM_TRIES = 8
+const CONFIRM_MS = 500
+const CONFIRM_TRIES = LINGER_MS / CONFIRM_MS
 /** An expired request closes its own terminal; past this we stop waiting for that. */
 const GRACE_MS = 15_000
 
 /** `id` covers all the request says, so a host reachable by two names shows it once. */
-export type OpenRequest = { id: string; host: string; handle: string; seen: Announcement; until: number; reachable: boolean }
-type Host = { name: string; selector: string[]; failures: number; nextAt: number; busy: boolean }
+export type OpenRequest = { id: string; host: Host; handle: string; seen: Announcement; until: number; reachable: boolean }
+/** `key` is unique; the name is what the person sees, and two hosts may share it. */
+type Host = { key: string; name: string; selector: string[]; failures: number; nextAt: number; busy: boolean }
 type Options = { now?: () => number; wait?: number; onChange?: () => void; log?: (error: unknown) => void }
 
 export class BridgeError extends Error {
   constructor(readonly code: Failure) { super(code) }
 }
 
-const newHost = (name: string, selector: string[]): Host => ({ name, selector, failures: 0, nextAt: 0, busy: false })
-const LOCAL = newHost('local', [])
+const newHost = (name: string, id: string): Host =>
+  ({ key: id, name, selector: id ? ['--environment', id] : [], failures: 0, nextAt: 0, busy: false })
 
-export function createBridge(run: RunOrca, { now = Date.now, wait = 500, onChange = () => {}, log = () => {} }: Options = {}) {
-  let hosts = [{ ...LOCAL }]
+export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, onChange = () => {}, log = () => {} }: Options = {}) {
+  let hosts = [newHost('local', '')]
   let hostsAt = 0
   const open = new Map<string, OpenRequest>()
   const settled = new Set<string>()
@@ -33,20 +35,18 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = 500, onChang
     hostsAt = now() + HOSTS_MS
     let listed
     try { listed = (await run('host list', ['--include-wsl'])).hosts } catch (error) { return log(error) }
-    const found = listed.flatMap(({ kind, name, id, state }) => {
-      if (kind === 'environment') return [newHost(name, ['--environment', name])]
-      // WSL on a paired computer. Asking an idle one would wake it, and no agent runs there.
-      return kind === 'wsl' && state === 'ready' ? [newHost(name, ['--environment', id])] : []
-    })
-    hosts = [LOCAL, ...found].map((host) => hosts.find((known) => known.name === host.name) ?? { ...host })
-    for (const request of open.values()) if (!hosts.some((host) => host.name === request.host)) open.delete(request.id)
+    // `wsl` is WSL on a paired computer. Asking an idle one would wake it, and no agent runs there.
+    const usable = listed.filter(({ kind, state }) => kind === 'environment' || (kind === 'wsl' && state === 'ready'))
+    hosts = [newHost('local', ''), ...usable.map(({ name, id }) => newHost(name, id))]
+      .map((host) => hosts.find((known) => known.key === host.key) ?? host)
+    for (const request of open.values()) if (!hosts.includes(request.host)) open.delete(request.id)
   }
 
   const read = async (host: Host, handle: string) =>
     (await run('terminal read', ['--terminal', handle, '--limit', '400', ...host.selector])).terminal
 
   async function scan(host: Host): Promise<void> {
-    const known = [...open.values()].filter((request) => request.host === host.name)
+    const known = [...open.values()].filter((request) => request.host === host)
     let handles: Set<string>
     try {
       const { terminals } = await run('terminal list', ['--limit', '1000', ...host.selector])
@@ -74,9 +74,11 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = 500, onChang
       if (before && before.id !== id) open.delete(before.id)
       if (!seen || !id || settled.has(id)) return
       const request = open.get(id)
-      if (request) request.reachable = true
+      // The same request by another route: use the one that works.
+      if (request && !request.reachable) Object.assign(request, { host, handle, reachable: true })
+      if (request) return
       // Counted from now, not from the host's clock, which may differ from ours.
-      else open.set(id, { id, host: host.name, handle, seen, until: now() + seen.request.seconds * 1000, reachable: true })
+      open.set(id, { id, host, handle, seen, until: now() + seen.request.seconds * 1000, reachable: true })
     }))
   }
 
@@ -94,26 +96,30 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = 500, onChang
     }))
   }
 
-  function target(id: string): { request: OpenRequest; host: Host } {
-    const request = open.get(id)
-    const host = hosts.find((one) => one.name === request?.host)
-    if (!request || !host) throw new BridgeError('gone')
-    return { request, host }
-  }
   const settle = (id: string) => { settled.add(id); open.delete(id) }
+
+  /** The request as its terminal shows it now; null when that cannot be read. */
+  async function look({ host, handle, id }: OpenRequest): Promise<Announcement | null> {
+    const seen = await read(host, handle).then(({ tail }) => findRequest(tail)).catch(() => null)
+    if (seen && requestId(seen.payload) !== id) throw new BridgeError('changed')
+    return seen
+  }
+  /** An answer is only sent to a request that is still the one on screen, and still waiting. */
+  async function waiting(id: string): Promise<{ request: OpenRequest; before: Announcement }> {
+    const request = open.get(id)
+    if (!request) throw new BridgeError('gone')
+    const before = await look(request)
+    if (!before) throw new BridgeError('unreachable')
+    if (!before.taken && !before.closed) return { request, before }
+    settle(id)
+    throw new BridgeError(before.taken ? 'released' : 'gone')
+  }
 
   /** Resolves only once the terminal said it took the value. What the send itself reports is not proof. */
   async function release(id: string, value: string): Promise<void> {
-    const { request, host } = target(id)
-    const look = async () => {
-      const seen = await read(host, request.handle).then(({ tail }) => findRequest(tail)).catch(() => null)
-      return seen?.payload === request.seen.payload ? seen : null
-    }
-    const before = await look()
-    if (!before) throw new BridgeError('unreachable')
-    if (before.taken || before.closed) { settle(id); throw new BridgeError('gone') }
+    const { request, before } = await waiting(id)
     try {
-      const { send } = await run('terminal send', ['--terminal', request.handle, '--text', seal(value, before), '--enter', ...host.selector])
+      const { send } = await run('terminal send', ['--terminal', request.handle, '--text', seal(value, before), '--enter', ...request.host.selector])
       if (!send.accepted) throw new BridgeError('unreachable')
     } catch (error) {
       if (error instanceof BridgeError) throw error
@@ -121,7 +127,7 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = 500, onChang
     }
     for (let i = 0; i < CONFIRM_TRIES; i++) {
       await new Promise((resolve) => { setTimeout(resolve, wait) })
-      const seen = await look()
+      const seen = await look(request)
       if (seen?.taken) return settle(id)
       if (seen?.closed) { settle(id); throw new BridgeError('gone') }
       if (seen && seen.rejections > before.rejections) throw new BridgeError('rejected')
@@ -129,8 +135,8 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = 500, onChang
     throw new BridgeError('unconfirmed')
   }
   async function decline(id: string): Promise<void> {
-    const { request, host } = target(id)
-    const sent = await run('terminal send', ['--terminal', request.handle, '--text', '\x03', ...host.selector]).catch(log)
+    const { request } = await waiting(id)
+    const sent = await run('terminal send', ['--terminal', request.handle, '--text', '\x03', ...request.host.selector]).catch(log)
     if (!sent?.send.accepted) throw new BridgeError('unreachable')
     settle(id)
   }

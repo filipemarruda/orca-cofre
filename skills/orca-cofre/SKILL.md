@@ -25,9 +25,10 @@ masked, and its exit code.
 
 | Exit code | Meaning |
 |---|---|
-| the command's own | It ran |
-| 2 | Wrong use; the usage is printed |
+| the command's own | It ran. The last line on stderr says `released` |
+| 2 | Wrong use, or the command is too long; nobody was asked |
+| 123 | The value was released, but the command was stopped or could not start. **Part of the work may be done: check before you try again** |
 | 124 | Nobody answered in time |
 | 125 | Orca or the terminal failed |
-| 126 | The person declined. Do not ask again without a new reason |
+| 126 | The person declined; nothing ran. Do not ask again without a new reason |
 | 127 | The command was not found; nobody was asked |

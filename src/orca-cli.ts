@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
+import { orcaResult } from '../agent/protocol.mjs'
 
 /** What this plugin reads of each command's `--json` answer. */
 export type OrcaAnswers = {
@@ -29,12 +30,7 @@ export function orcaCli(): RunOrca {
   const orca = findOrca()
   return (command, args) => new Promise((resolve, reject) => {
     execFile(orca, [...command.split(' '), ...args, '--json'], { timeout: 15_000, windowsHide: true, maxBuffer: 8 << 20 }, (_error, stdout) => {
-      // Never the arguments in an error: they may hold a sealed value.
-      try {
-        const answer = JSON.parse(stdout.slice(stdout.indexOf('{')))
-        if (answer.ok) resolve(answer.result)
-        else reject(new Error(`orca ${command}: ${answer.error?.message ?? 'refused'}`))
-      } catch { reject(new Error(`orca ${command}: no answer`)) }
+      try { resolve(orcaResult(stdout)) } catch (error) { reject(new Error(`${command}: ${(error as Error).message}`)) }
     })
   })
 }

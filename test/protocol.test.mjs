@@ -5,7 +5,7 @@ import { createKey, encodeRequest, findRequest, MAX_REQUEST_BYTES, seal, TAKEN, 
 const VALUE = 'FAKE-valué-1234567890'
 function make(changes = {}) {
   const { publicKey, privateKey } = createKey()
-  const request = { name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', seconds: 60, key: publicKey, ...changes }
+  const request = { name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 60, key: publicKey, ...changes }
   return { privateKey, request, ...encodeRequest(request) }
 }
 const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'g'))
@@ -35,7 +35,7 @@ test('the longest request allowed still opens, and is printed in short lines', (
   assert.equal(unseal(seal(VALUE, findRequest(lines)), asked.privateKey, asked.payload), VALUE)
 })
 test('malformed announcements are ignored and an answered one is marked', () => {
-  for (const bad of [{ name: 'lower' }, { argv: [] }, { argv: [1] }, { seconds: 0 }, { key: 'AAAA' }, { why: 5 }]) {
+  for (const bad of [{ name: 'lower' }, { argv: [] }, { argv: [1] }, { seconds: 0 }, { key: 'AAAA' }, { why: 5 }, { why: ' ' }, { path: 1 }, { seconds: 1e9 }]) {
     assert.equal(findRequest([make(bad).text]), null, JSON.stringify(bad))
   }
   assert.equal(findRequest(['nothing here']), null)

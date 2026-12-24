@@ -1,5 +1,5 @@
-import { atom, Badge, Button, Callout, Card, Checkbox, CodeView, EmptyState, Heading, Input, List, ListItem, plugin, read, RelativeTime, Row, set, Stack, Text, update, type PanelContext } from 'orca'
-import type { Answer, Pending, Snapshot } from './protocol'
+import { atom, Badge, Button, Callout, Card, Checkbox, CodeView, Collapsible, EmptyState, Heading, Input, List, ListItem, plugin, read, RelativeTime, Row, set, Stack, Text, update, type PanelContext } from 'orca'
+import type { Answer, Failure, Pending, Snapshot } from './protocol'
 import { text } from './text'
 
 /** What the person did so far on one card. It exists only while the request does. */
@@ -20,9 +20,9 @@ function show(snapshot: Snapshot): void {
   update(drafts, (all) => Object.fromEntries(Object.entries(all).filter(([id]) => open.has(id))))
 }
 
-async function send(request: Pending, done: string, act: () => Promise<Answer>): Promise<void> {
+async function send(request: Pending, done: string, unanswered: Failure, act: () => Promise<Answer>): Promise<void> {
   edit(request.id, { sending: true })
-  const answer = await act().catch((): Answer => ({ ok: false, error: 'failed' }))
+  const answer = await act().catch((): Answer => ({ ok: false, error: unanswered }))
   if (!answer.ok) {
     edit(request.id, { sending: false })
     set(note, { tone: 'danger', text: text().errors[answer.error] })
@@ -35,10 +35,10 @@ function release(request: Pending): Promise<void> | void {
   const { value, save } = draftOf(request.id)
   const typed = asksValue(request)
   if (typed && !value) return set(note, { tone: 'danger', text: text().errors['no-value'] })
-  return send(request, text().released(request.name), () => plugin.request('cofre.release', { id: request.id, value: typed ? value : null, save }))
+  return send(request, text().released(request.name), 'unconfirmed', () => plugin.request('cofre.release', { id: request.id, value: typed ? value : null, save }))
 }
 const decline = (request: Pending) =>
-  send(request, text().declined(request.name), () => plugin.request('cofre.decline', { id: request.id }))
+  send(request, text().declined(request.name), 'failed', () => plugin.request('cofre.decline', { id: request.id }))
 
 async function forget(name: string): Promise<void> {
   const answer = await plugin.request('cofre.forget', { name }).catch((): Answer => ({ ok: false, error: 'failed' }))
@@ -65,6 +65,7 @@ function RequestCard({ request }: { request: Pending }) {
         <Text size="xs" muted>{t.only}</Text>
         <CodeView code={request.command} label={t.command} wrap />
         <Text muted size="xs">{request.cwd}</Text>
+        <Collapsible title={t.path}><Text muted size="xs">{request.path.split(':').join('\n')}</Text></Collapsible>
         {asksValue(request) ? (
           <Stack gap="sm">
             <Input label={t.valueOf(request.name)} type="password" value={draft.value} onChange={(value: string) => edit(request.id, { value })} />

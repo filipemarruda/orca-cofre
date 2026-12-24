@@ -16,13 +16,28 @@ export const TITLE = 'cofre-request'
 export const TAKEN = 'COFRE-TAKEN'
 export const REJECTED = 'COFRE-REJECTED'
 export const CLOSED = 'COFRE-CLOSED'
+/** How long the terminal stays open after the end. The plugin must read how it ended within this. */
+export const LINGER_MS = 6000
 /** Keeps an announcement well inside what `orca terminal read` returns. */
-export const MAX_REQUEST_BYTES = 6000
+export const MAX_REQUEST_BYTES = 10_000
 export const MAX_WHY = 300
 /** Keeps a sealed value well inside the Windows command line limit. */
 export const MAX_VALUE_BYTES = 8192
 
-export const validName = (name) => typeof name === 'string' && NAME.test(name)
+const isText = (value) => typeof value === 'string'
+/** Both sides check a request with this: the script what it was asked, the plugin what it found. */
+export function validRequest({ name, why, argv, cwd, path, seconds }) {
+  return isText(name) && NAME.test(name) && isText(why) && why.trim() !== '' && why.length <= MAX_WHY && isText(cwd) && isText(path) &&
+    Array.isArray(argv) && argv.length > 0 && argv.every(isText) && Number.isInteger(seconds) && seconds >= 1 && seconds <= 86_400
+}
+
+/** The result in what `orca ... --json` printed. Never put its arguments in an error: they may hold a sealed value. */
+export function orcaResult(stdout) {
+  let answer
+  try { answer = JSON.parse(stdout.slice(stdout.indexOf('{'))) } catch { throw new Error('orca did not answer') }
+  if (!answer.ok) throw new Error(answer.error?.message ?? 'orca refused')
+  return answer.result
+}
 
 export function createKey() {
   const { publicKey, privateKey } = generateKeyPairSync('x25519')
@@ -32,8 +47,8 @@ export function createKey() {
 const publicKeyFrom = (x) => createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x }, format: 'jwk' })
 
 /** `payload` is the exact text both sides feed to the key derivation. */
-export function encodeRequest({ name, why, argv, cwd, seconds, key }) {
-  const payload = Buffer.from(JSON.stringify({ v: VERSION, name, why, argv, cwd, seconds, key })).toString('base64url')
+export function encodeRequest({ name, why, argv, cwd, path, seconds, key }) {
+  const payload = Buffer.from(JSON.stringify({ v: VERSION, name, why, argv, cwd, path, seconds, key })).toString('base64url')
   return { payload, text: ['COFRE-BEGIN', ...payload.match(new RegExp(`.{1,${LINE}}`, 'g')), 'COFRE-END'].join('\n') }
 }
 /** Names a request by everything it says, so a changed command is another request. */
@@ -46,14 +61,11 @@ export function findRequest(lines) {
   if (!payload) return null
   try {
     const raw = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-    const { v, name, why, argv, cwd, seconds, key } = raw
-    const valid = v === VERSION && validName(name) && typeof why === 'string' && typeof cwd === 'string' &&
-      Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === 'string') &&
-      Number.isFinite(seconds) && seconds > 0 && typeof key === 'string'
-    if (!valid) return null
-    publicKeyFrom(key)
+    const { v, name, why, argv, cwd, path, seconds, key } = raw
+    if (v !== VERSION || !validRequest(raw)) return null
+    publicKeyFrom(key) // throws unless it is one
     return {
-      request: { name, why, argv, cwd, seconds, key },
+      request: { name, why, argv, cwd, path, seconds, key },
       payload,
       closed: text.includes(CLOSED),
       taken: text.includes(TAKEN),

@@ -5,7 +5,7 @@ import { commandLine, visible } from './display'
 import { orcaCli, type RunOrca } from './orca-cli'
 import type { Answer, Snapshot } from './protocol'
 
-/** Orca drops a longer label from the panel. The command itself has room for 64 KB. */
+/** Orca drops a longer title or description from the panel. Command, folder and PATH have room for more. */
 const MAX_LABEL = 1000
 const EVERY_MS = 3000
 const PANEL = 'cofre'
@@ -35,7 +35,8 @@ export function start(orca: OrcaWorkerApi, run: RunOrca, wait?: number): void {
     return {
       saved, unreachable: bridge.unreachable(), canSave: await canSave(),
       pending: bridge.open().map(({ id, host, until, reachable, seen: { request } }) => ({
-        id, host, until, reachable, name: request.name, why: visible(request.why).slice(0, MAX_LABEL), cwd: visible(request.cwd).slice(0, MAX_LABEL),
+        id, host: host.name, until, reachable, name: request.name, why: visible(request.why).slice(0, MAX_LABEL),
+        cwd: visible(request.cwd), path: visible(request.path),
         command: commandLine(request.argv), saved: saved.includes(request.name)
       }))
     }

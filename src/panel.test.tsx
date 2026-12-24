@@ -2,15 +2,15 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import type { Answer, Pending, Snapshot } from './protocol'
 
-const request: Pending = { id: 'a', host: 'lane', name: 'NPM_TOKEN', why: 'publish', command: 'npm publish', cwd: '/w', saved: false, until: Date.now() + 300_000, reachable: true }
+const request: Pending = { id: 'a', host: 'lane', name: 'NPM_TOKEN', why: 'publish', command: 'npm publish', cwd: '/w', path: '/home/me/bin:/bin', saved: false, until: Date.now() + 300_000, reachable: true }
 const snapshot = (change: Partial<Snapshot> = {}): Snapshot => ({ pending: [request], saved: [], unreachable: [], canSave: true, ...change })
 
 async function open(first: Snapshot, locale = 'en-US') {
   const calls: unknown[] = []
-  const state = { answer: { ok: true } as Answer }
+  const state = { answer: { ok: true } as Answer, fail: false }
   const host = mockHost({ requests: {
     'cofre.list': () => first,
-    'cofre.release': (input) => { calls.push(input); return state.answer },
+    'cofre.release': (input) => { calls.push(input); if (state.fail) throw new Error('timeout'); return state.answer },
     'cofre.decline': (input) => { calls.push(input); return state.answer }
   } })
   return { calls, state, view: await mount(panel, { host, locale }) }
@@ -46,6 +46,15 @@ test('a failed delivery says why and keeps what was typed', async () => {
   await view.press({ text: 'Release' })
   assert.ok(view.find({ text: /Nothing was sent/ }))
   assert.equal(view.valueOf({ role: 'textbox' }), 'FAKE')
+  await view.unmount()
+})
+test('shows the PATH, and an answer that never came is not called a failure', async () => {
+  const { state, view } = await open(snapshot())
+  assert.ok(JSON.stringify(view.tree()).includes('PATH it runs with'))
+  state.fail = true
+  await view.type({ role: 'textbox' }, 'FAKE')
+  await view.press({ text: 'Release' })
+  assert.ok(view.find({ text: /The value may have arrived/ }))
   await view.unmount()
 })
 test('shows lost contact, hides saving without a key store, speaks Portuguese', async () => {

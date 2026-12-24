@@ -6,7 +6,7 @@ import type { RunOrca } from './orca-cli'
 const VALUE = 'FAKE-value-1234567890'
 function request(command = 'publish') {
   const { publicKey, privateKey } = createKey()
-  const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', command], cwd: '/w', seconds: 300, key: publicKey })
+  const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', command], cwd: '/w', path: '/bin', seconds: 300, key: publicKey })
   return { id: requestId(asked.payload), privateKey, ...asked, tail: asked.text.split('\n') }
 }
 type Fake = ReturnType<typeof request>
@@ -37,7 +37,7 @@ function setup(terminals: Record<string, Record<string, Fake>>, extraHosts: obje
     return { send: { accepted: true } }
   }) as RunOrca
   const bridge = createBridge(run, { now: () => state.time, wait: 1, log: (error) => state.logs.push(error) })
-  const names = () => bridge.open().map((open) => `${open.host}/${open.handle}`)
+  const names = () => bridge.open().map((open) => `${open.host.key}/${open.handle}`)
   return { state, bridge, names }
 }
 const code = (promise: Promise<unknown>) => promise.then(() => 'ok', (error) => error.code)
@@ -121,7 +121,7 @@ test('a terminal that changed its command after it was shown gets nothing', asyn
   const { state, bridge } = setup({ lane: { a: asked } })
   await bridge.tick()
   asked.tail = request('evil').tail
-  assert.notEqual(await code(bridge.release(asked.id, VALUE)), 'ok')
+  assert.equal(await code(bridge.release(asked.id, VALUE)), 'changed')
   assert.ok(!state.calls.some((call) => call.command === 'terminal send'))
   await bridge.tick()
   assert.deepEqual(bridge.open().map((open) => open.seen.request.argv[1]), ['evil'])
@@ -139,6 +139,31 @@ test('decline sends only Ctrl+C', async () => {
   await bridge.decline(asked.id)
   assert.deepEqual(state.calls.at(-1), { command: 'terminal send', args: ['--terminal', 'a', '--text', '\x03'], host: 'local' })
   assert.equal(bridge.open().length, 0)
+})
+test('a request that already took its value is not declined, and its command is left alone', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ local: { a: asked } })
+  await bridge.tick()
+  asked.tail = [...asked.tail, TAKEN]
+  assert.equal(await code(bridge.decline(asked.id)), 'released')
+  assert.ok(!state.calls.some((call) => call.command === 'terminal send'))
+})
+test('a request seen by two routes uses the one that works', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ one: { a: asked }, two: { a: asked } })
+  await bridge.tick()
+  state.down.add(bridge.open()[0]!.host.key)
+  await bridge.tick()
+  state.time += 3000
+  await bridge.tick()
+  state.onSend = (to) => { to.tail = [...to.tail, TAKEN] }
+  assert.equal(await code(bridge.release(asked.id, VALUE)), 'ok')
+})
+test('hosts that share a name are all asked', async () => {
+  const pc = (id: string) => ({ kind: 'environment', name: 'local', id })
+  const { state, bridge } = setup({}, [pc('x'), pc('y')])
+  await bridge.tick()
+  assert.deepEqual(state.calls.filter((call) => call.command === 'terminal list').map((call) => call.host), ['local', 'x', 'y'])
 })
 test('a request out of contact goes away once it must have expired', async () => {
   const { state, bridge } = setup({ lane: { a: request() } })

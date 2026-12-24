@@ -8,7 +8,7 @@ const VALUE = 'FAKE-value-1234567890'
 async function boot(count: number, protection = 'os-keyring', results = {}) {
   const terminals = new Map(Array.from({ length: count }, (_, i) => {
     const { publicKey } = createKey()
-    const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', seconds: 300, key: publicKey })
+    const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 300, key: publicKey })
     return [`t${i}`, { id: requestId(asked.payload), tail: asked.text.split('\n') }]
   }))
   const calls: { command: string; args: string[] }[] = []

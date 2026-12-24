@@ -48,23 +48,27 @@ skills folder, or paste its text into your `AGENTS.md`.
 - The value stays out of the chat, the agent's context and the terminal history.
 - It travels encrypted to a key made for that one request. The key is tied to the command you saw: if
   the command is changed, the value does not open.
-- You approve the exact file that runs (`/usr/bin/npm`, not just `npm`).
+- You see the exact file that runs (`/usr/bin/npm`, not just `npm`) and the `PATH` it runs with.
 - The value is masked in the command's output, also in base64, hex, URL and JSON form.
 
 ## What it does not protect
 
 - **The command gets the secret.** If you release it to a command that sends or stores it, it is out.
-  Read the command. If it runs a script, the script can do anything.
+  Read the command. If it runs a script, the script can do anything. Programs that it starts by name
+  come from its `PATH`: open **PATH it runs with** if a folder you do not trust could be in it.
 - **It is not a sandbox.** Another process with the same user on that machine can read a running
   command's environment, or make a request that looks real.
-- Masking covers common encodings. A command that transforms the value in another way can reveal it,
-  and in a value with several lines, a line under 6 characters is not masked on its own.
+- Masking covers common encodings. A command that transforms the value in another way can reveal it.
+  A value under about 7 characters is not masked inside longer base64 text, such as a Basic auth header.
 
 ## Limits
 
 - The Orca app must be open; a server without a window cannot show the panel.
 - Agents in native Windows shells are not supported. Use WSL.
-- A value can have up to 8 KB. Spaces around it are removed.
+- A value is one line of up to 8 KB. Spaces around it are removed. For a key file, save its base64 and
+  decode it in the command.
+- The command, its folder and `PATH` together can have about 10 KB. Put a longer command in a script file.
+- Tested on Linux and WSL. macOS should work, but was not tested yet.
 - The command gets the agent's `PATH` and folder, but not its other variables or its standard input. To
   pass a variable, put it in the command, where you can see it: `-- env AWS_PROFILE=dev aws s3 ls`.
 
@@ -77,7 +81,8 @@ orca plugin test .
 orca plugin check .
 ```
 
-CI runs only `npm test`: the `orca plugin` commands need an installed Orca.
+CI runs only `npm test`: the `orca plugin` commands need an installed Orca. Run `orca plugin types .` once
+to get the types your editor needs.
 
 `agent/` runs next to the agent and shares `protocol.mjs` with the plugin. `src/bridge.ts` finds and
 answers requests through the Orca CLI, `src/worker.ts` holds the state and saved secrets, and
