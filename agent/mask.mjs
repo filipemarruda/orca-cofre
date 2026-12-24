@@ -9,6 +9,8 @@ const exactly = (text) => new RegExp(escape(text), 'g')
 const anyCase = (text) => new RegExp(escape(text), 'gi')
 /** `base64` and `xxd -p` break long output into lines. */
 const wrapped = (text, flags = 'g') => new RegExp([...text].map(escape).join(BREAK), flags)
+/** The characters next to a base64 piece hold a few bits of the value too. */
+const withEdges = (text) => new RegExp(`[\\w+/-]?${BREAK}${wrapped(text).source}(?:${BREAK}[\\w+/-])?`, 'g')
 
 /**
  * Base64 of a longer text that contains the value (`user:token` in an Authorization header) looks
@@ -42,7 +44,7 @@ function patterns(value) {
     ...[value, ...lines, ...jsonForms(value)].map((form) => [form, exactly]),
     ...urlForms(value).map((form) => [form, anyCase]),
     [Buffer.from(value).toString('base64'), wrapped],
-    ...base64Forms(value).map((form) => [form, wrapped]),
+    ...base64Forms(value).map((form) => [form, withEdges]),
     [Buffer.from(value).toString('hex'), (form) => wrapped(form, 'gi')]
   ]
   // Longest first, so that a form is not broken up by a shorter one inside it.

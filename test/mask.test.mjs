@@ -26,6 +26,12 @@ test('hides encodings that were wrapped into lines', () => {
     assert.ok(out.length < 40, out)
   }
 })
+test('base64 of a longer text shows no character that depends on the value', () => {
+  for (const before of ['', 'u', 'us']) for (const value of ['FAKE-12345', 'FAKE-123456', 'FAKE-1234567']) {
+    const encoded = (last) => masker('T', `${value}${last}`)(Buffer.from(`${before}${value}${last}\n`).toString('base64'))
+    assert.equal(encoded('a'), encoded('z'))
+  }
+})
 test('hides the escapes of other JSON and URL writers', () => {
   const value = 'FAKE <a&b> é/ (x)'
   const shown = [String.raw`FAKE \u003ca\u0026b\u003e é/ (x)`, String.raw`FAKE <a&b> \u00e9/ (x)`, 'FAKE+%3Ca%26b%3E+%C3%A9%2F+(x)',
