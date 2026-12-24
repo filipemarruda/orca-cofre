@@ -1,0 +1,30 @@
+---
+name: orca-cofre
+description: Run a command that needs a secret (API token, password, registry login) without seeing it. Use when a command needs a credential you do not have, instead of asking the person to paste it in the chat.
+---
+
+# Ask for a secret
+
+```bash
+orca-cofre request NPM_TOKEN --why "publish 1.4.0" -- npm publish
+```
+
+The person sees the reason and the exact command in Orca, types the value there and releases it. The
+command runs with the secret in the environment variable you named. You get its output, with the value
+masked, and its exit code.
+
+- Name it like an environment variable: capitals, digits and `_`.
+- Ask for the smallest command that needs the secret, not a shell or a long script.
+- To use the variable inside the command, let the command expand it, in single quotes:
+  `orca-cofre request TOKEN --why "check access" -- sh -c 'curl -H "Authorization: Bearer $TOKEN" https://api.example.com'`
+- It waits up to 5 minutes (`--timeout SECONDS`). Allow your own tool call at least that long.
+- Every use needs a new release, so do all that needs the secret in one command.
+- Never print, encode, write to a file or send the value anywhere else, and never ask for it in the chat.
+
+| Exit code | Meaning |
+|---|---|
+| the command's own | It ran |
+| 124 | Nobody answered in time |
+| 125 | Orca or the terminal failed |
+| 126 | The person declined. Do not ask again without a new reason |
+| 127 | The command was not found |

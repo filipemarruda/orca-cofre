@@ -1,0 +1,13 @@
+{
+  "name": "orca-cofre",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent-side command of the Cofre plugin for Orca",
+  "license": "MIT",
+  "type": "module",
+  "repository": "github:filipemarruda/orca-cofre",
+  "bin": { "orca-cofre": "agent/orca-cofre.mjs" },
+  "files": ["agent"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

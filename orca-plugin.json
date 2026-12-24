@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "cofre",
+  "name": "Cofre",
+  "version": "0.1.0",
+  "description": "An agent asks for a secret, on this computer, in WSL or on a paired Orca server. You see the exact command, type the value here and release it. The agent only gets masked output.",
+  "author": { "name": "Filipe Marruda", "url": "https://github.com/filipemarruda" },
+  "homepage": "https://github.com/filipemarruda/orca-cofre",
+  "repository": "https://github.com/filipemarruda/orca-cofre",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.300" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "commands": [{ "id": "cofre.open", "title": "Cofre: open the panel" }],
+    "statusBarItems": [{ "id": "cofre", "text": "Cofre", "icon": "bell", "tooltip": "Cofre: secrets your agents asked for", "command": "cofre.open" }],
+    "panels": [{ "id": "cofre", "title": "Cofre", "icon": "bell", "entry": "src/panel.tsx", "ui": "components" }]
+  },
+  "capabilities": [{ "kind": "storage:own" }, { "kind": "secrets:own" }, { "kind": "notifications:show" }]
+}

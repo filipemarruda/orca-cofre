@@ -1,0 +1,80 @@
+# Cofre
+
+An [Orca](https://github.com/stablyai/orca) plugin that lets an agent use a secret it never sees.
+
+*[Português](README.pt-BR.md)*
+
+The agent asks for a secret by naming the command that needs it. A panel in Orca shows you where the
+request came from, why, and the exact command. You type the value and press **Release**. The command
+runs with the secret in its environment, and the agent gets the output with the value masked.
+
+```console
+$ orca-cofre request NPM_TOKEN --why "publish 1.4.0" -- npm publish
+orca-cofre: asked for NPM_TOKEN; waiting for the answer in Orca's Cofre panel
+...
+orca-cofre: NPM_TOKEN: released; the command exited with 0
+```
+
+It works for agents on your computer, in WSL and on every Orca server you paired. It uses the
+connection Orca already has: no daemon, open port or extra token.
+
+## Install
+
+**1. The plugin**, on the computer where you use the Orca app (1.4.300 or newer):
+
+```bash
+orca plugin install filipemarruda/orca-cofre
+```
+
+**2. The command**, on each Linux or macOS machine (or WSL) where agents run. It needs Node 20 and no other package:
+
+```bash
+npm install -g github:filipemarruda/orca-cofre
+```
+
+**3. Tell your agents about it.** Copy [skills/orca-cofre](skills/orca-cofre/SKILL.md) to your agent's
+skills folder, or paste its text into your `AGENTS.md`.
+
+## Use
+
+- A new request opens the panel and sends a notification.
+- **Save for next time** keeps the value in Orca's encrypted plugin storage. The next request with that
+  name still waits for your click. You can delete or replace a saved value, but not see it.
+- Saving is offered only if your computer has a key store to protect it.
+- A request expires after 5 minutes, or the time the agent chose.
+
+## What it protects
+
+- The value stays out of the chat, the agent's context and the terminal history.
+- It travels encrypted to a key made for that one request. The key is tied to the command you saw: if
+  the command is changed, the value does not open.
+- The value is masked in the command's output, also in base64, hex, URL and JSON form.
+
+## What it does not protect
+
+- **The command gets the secret.** If you release it to a command that sends or stores it, it is out.
+  Read the command. If it runs a script, the script can do anything.
+- **It is not a sandbox.** Another process with the same user on that machine can read a running
+  command's environment, or make a request that looks real.
+- Masking covers common encodings. A command that transforms the value in another way can reveal it.
+
+## Limits
+
+- The Orca app must be open; a server without a window cannot show the panel.
+- Agents in native Windows shells are not supported. Use WSL.
+- A value can have up to 8 KB. The command does not read from standard input.
+
+## Develop
+
+```bash
+npm test                 # the command, in a real terminal (Linux)
+orca plugin validate .   # the plugin
+orca plugin test .
+orca plugin check .
+```
+
+`agent/` runs next to the agent and shares `protocol.mjs` with the plugin. `src/bridge.ts` finds and
+answers requests through the Orca CLI, `src/worker.ts` holds the state and saved secrets, and
+`src/panel.tsx` is what you see.
+
+[MIT](LICENSE)

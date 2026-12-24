@@ -1,0 +1,68 @@
+# Cofre
+
+Um plugin do [Orca](https://github.com/stablyai/orca) para um agente usar um segredo que ele nunca vê.
+
+*[English](README.md)*
+
+O agente pede o segredo dizendo qual comando precisa dele. Um painel no Orca mostra de onde veio o
+pedido, o motivo e o comando exato. Você digita o valor e clica em **Liberar**. O comando roda com o
+segredo no ambiente, e o agente recebe a saída com o valor mascarado.
+
+```console
+$ orca-cofre request NPM_TOKEN --why "publicar a 1.4.0" -- npm publish
+orca-cofre: asked for NPM_TOKEN; waiting for the answer in Orca's Cofre panel
+...
+orca-cofre: NPM_TOKEN: released; the command exited with 0
+```
+
+Funciona para agentes no seu computador, no WSL e em todo servidor Orca pareado. Usa a conexão que o
+Orca já tem: sem daemon, porta aberta ou token extra.
+
+## Instalar
+
+**1. O plugin**, no computador onde você usa o Orca (1.4.300 ou mais novo):
+
+```bash
+orca plugin install filipemarruda/orca-cofre
+```
+
+**2. O comando**, em cada máquina Linux ou macOS (ou WSL) onde rodam agentes. Precisa do Node 20 e de
+nenhum outro pacote:
+
+```bash
+npm install -g github:filipemarruda/orca-cofre
+```
+
+**3. Avise seus agentes.** Copie [skills/orca-cofre](skills/orca-cofre/SKILL.md) para a pasta de skills
+do agente, ou cole o texto no seu `AGENTS.md`.
+
+## Usar
+
+- Um pedido novo abre o painel e manda uma notificação.
+- **Guardar para a próxima vez** deixa o valor no armazenamento criptografado do Orca. O próximo pedido
+  com esse nome ainda espera o seu clique. Dá para apagar ou trocar um valor guardado, mas não para ver.
+- Só dá para guardar se o computador tiver um cofre de chaves para proteger o valor.
+- O pedido expira em 5 minutos, ou no tempo que o agente escolheu.
+
+## O que ele protege
+
+- O valor fica fora da conversa, do contexto do agente e do histórico do terminal.
+- Ele viaja criptografado para uma chave criada só para aquele pedido. A chave está ligada ao comando
+  que você viu: se o comando mudar, o valor não abre.
+- O valor é mascarado na saída do comando, também em base64, hexadecimal, URL e JSON.
+
+## O que ele não protege
+
+- **O comando recebe o segredo.** Se você liberar para um comando que envia ou grava o valor, ele saiu.
+  Leia o comando. Se ele roda um script, o script pode fazer qualquer coisa.
+- **Não é uma sandbox.** Outro processo do mesmo usuário naquela máquina pode ler o ambiente de um
+  comando em execução, ou criar um pedido que parece verdadeiro.
+- A máscara cobre codificações comuns. Um comando que transforme o valor de outro jeito pode revelá-lo.
+
+## Limites
+
+- O Orca precisa estar aberto; um servidor sem janela não mostra o painel.
+- Agentes em shells nativos do Windows não são suportados. Use o WSL.
+- O valor pode ter até 8 KB. O comando não lê da entrada padrão.
+
+[MIT](LICENSE)
