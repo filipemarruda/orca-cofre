@@ -14,7 +14,7 @@ const en = {
     gone: 'This request has already ended.', busy: 'Still sending the previous answer.', 'no-value': 'Type the value first.',
     'too-long': 'This value is too long.', unreachable: 'The host did not answer. Nothing was sent.',
     rejected: 'The terminal could not open the value. Try again.',
-    unconfirmed: 'Sent, but the terminal did not confirm it. Check the agent before trying again.', failed: 'Something went wrong. See the plugin log.'
+    unconfirmed: 'The terminal did not confirm. The value may have arrived: check the agent before trying again.', failed: 'Something went wrong. See the plugin log.'
   } satisfies Record<Failure, string>
 }
 const pt: typeof en = {
@@ -30,7 +30,7 @@ const pt: typeof en = {
     gone: 'Este pedido já terminou.', busy: 'Ainda enviando a resposta anterior.', 'no-value': 'Digite o valor primeiro.',
     'too-long': 'Este valor é longo demais.', unreachable: 'O host não respondeu. Nada foi enviado.',
     rejected: 'O terminal não conseguiu abrir o valor. Tente de novo.',
-    unconfirmed: 'Enviado, mas o terminal não confirmou. Confira o agente antes de tentar de novo.', failed: 'Algo deu errado. Veja o log do plugin.'
+    unconfirmed: 'O terminal não confirmou. O valor pode ter chegado: confira o agente antes de tentar de novo.', failed: 'Algo deu errado. Veja o log do plugin.'
   }
 }
 export const text = (): typeof en => (env.locale.toLowerCase().startsWith('pt') ? pt : en)

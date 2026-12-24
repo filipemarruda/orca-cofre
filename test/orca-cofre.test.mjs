@@ -2,7 +2,7 @@
 // down the terminal it was asked to open, and the test opens it.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +25,7 @@ async function until(check, what) {
   throw new Error(`timed out waiting for ${what}`)
 }
 
-async function ask(args) {
+async function ask(args, env = {}) {
   const home = mkdtempSync(join(root, 'run-'))
   const orca = join(home, 'orca')
   writeFileSync(orca, `#!${process.execPath}
@@ -33,12 +33,12 @@ const fs = require('node:fs'); const args = process.argv.slice(2)
 fs.writeFileSync(${JSON.stringify(home)} + '/' + args[1], args[args.indexOf('--command') + 1])
 console.log(JSON.stringify({ ok: true, result: { terminal: { handle: 't' } } }))`)
   chmodSync(orca, 0o755)
-  const requester = spawn(process.execPath, [script, 'request', ...args], { env: { ...process.env, ORCA_CLI_COMMAND: orca, TMPDIR: home } })
+  const requester = spawn(process.execPath, [script, 'request', ...args], { env: { ...process.env, ORCA_CLI_COMMAND: orca, TMPDIR: home, ...env } })
   const out = { stdout: '', stderr: '' }
   for (const name of ['stdout', 'stderr']) requester[name].setEncoding('utf8').on('data', (text) => { out[name] += text })
   const ended = new Promise((resolve) => requester.on('close', (code) => resolve({ code, ...out })))
   const command = await until(() => existsSync(join(home, 'create')) && readFileSync(join(home, 'create'), 'utf8'), 'the terminal')
-  const pty = spawn('script', ['-qfec', command, '/dev/null'], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const pty = spawn('script', ['-qfec', command, '/dev/null'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ORCA_TERMINAL_HANDLE: 't' } })
   let screen = ''
   pty.stdout.setEncoding('utf8').on('data', (text) => { screen += text })
   const found = await until(() => findRequest(screen.split(/\r?\n/)), 'the announcement')
@@ -58,7 +58,7 @@ test('released: the command gets the value, the caller gets masked output and th
   assert.match(stderr, /err \[redacted:TOKEN\]\n/)
   assert.ok(!`${stdout}${stderr}${run.screen()}`.includes(VALUE))
   assert.deepEqual(leftovers(run.home), [])
-  assert.ok(existsSync(join(run.home, 'close')))
+  await until(() => existsSync(join(run.home, 'close')), 'the terminal to close itself')
 })
 test('declined and expired requests never run the command', async () => {
   const declined = await ask(['TOKEN', '--why', 'test', '--', 'touch', 'should-not-exist'])
@@ -69,24 +69,39 @@ test('declined and expired requests never run the command', async () => {
   assert.ok(!existsSync('should-not-exist'))
 })
 test('output past the limit is cut without leaking the value', async () => {
-  const run = await ask(['TOKEN', '--why', 'test', '--', process.execPath, '-e', 'process.stdout.write(("x".repeat(1000) + process.env.TOKEN).repeat(2000))'])
+  const run = await ask(['TOKEN', '--why', 'test', '--', process.execPath, '-e', 'process.stdout.write("x".repeat(1024 * 1024 - 10) + process.env.TOKEN.repeat(9))'])
   run.type(`${seal(VALUE, run.found)}\r`)
   const { code, stdout } = await run.ended
   assert.equal(code, 0)
   assert.match(stdout, /output cut at 1 MiB/)
   assert.ok(!stdout.includes('FAKE'))
 })
-test('a command that does not exist is reported', async () => {
-  const run = await ask(['TOKEN', '--why', 'test', '--', 'no-such-command-here'])
+test('the person approves the file that runs, not just its name', async () => {
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'npm'), '#!/bin/sh\necho mine')
+  chmodSync(join(bin, 'npm'), 0o755)
+  const run = await ask(['TOKEN', '--why', 'test', '--', 'npm', 'publish'], { PATH: `${bin}:${process.env.PATH}` })
+  assert.deepEqual(run.found.request.argv, [join(bin, 'npm'), 'publish'])
   run.type(`${seal(VALUE, run.found)}\r`)
-  const { code, stderr } = await run.ended
-  assert.equal(code, 127)
-  assert.match(stderr, /ENOENT/)
+  assert.equal((await run.ended).stdout, 'mine\n')
+})
+test('a long command is released like any other', async () => {
+  const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', `: ${'x'.repeat(5000)}; echo ok`])
+  run.type(`${seal(VALUE, run.found)}\r`)
+  assert.equal((await run.ended).stdout, 'ok\n')
+})
+test('something left in the background does not hold the answer', async () => {
+  const started = Date.now()
+  const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', 'sleep 20 & echo ok'])
+  run.type(`${seal(VALUE, run.found)}\r`)
+  assert.equal((await run.ended).stdout, 'ok\n')
+  assert.ok(Date.now() - started < 10_000)
 })
 for (const [what, end] of [['the requester is killed', (run) => run.requester.kill('SIGKILL')], ['the terminal is closed', (run) => run.closeTerminal()]]) {
   test(`the command stops when ${what}`, async () => {
     const pidFile = join(mkdtempSync(join(root, 'pid-')), 'pid')
-    const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', `sleep 60 & echo $! > ${pidFile}; wait`])
+    const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', `sh -c 'trap "" TERM; while :; do sleep 1; done' & echo $! > ${pidFile}; wait`])
     run.type(`${seal(VALUE, run.found)}\r`)
     const pid = Number(await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim(), 'the command'))
     end(run)
@@ -95,8 +110,12 @@ for (const [what, end] of [['the requester is killed', (run) => run.requester.ki
     await until(() => leftovers(run.home).length === 0, 'the private folder to go')
   })
 }
+test('a command that does not exist is refused before a terminal opens', async () => {
+  const child = spawn(process.execPath, [script, 'request', 'TOKEN', '--why', 'x', '--', 'no-such-command-here'], { env: { ...process.env, ORCA_CLI_COMMAND: '/nonexistent' } })
+  assert.equal(await new Promise((resolve) => child.on('close', resolve)), 127)
+})
 test('wrong use is refused before a terminal opens', async () => {
-  for (const args of [[], ['TOKEN', '--', 'env'], ['token', '--why', 'x', '--', 'env'], ['TOKEN', '--why', 'x'], ['TOKEN', '--why', 'x', '--timeout', 'soon', '--', 'env']]) {
+  for (const args of [[], ['TOKEN', '--', 'env'], ['token', '--why', 'x', '--', 'env'], ['TOKEN', '--why', 'x'], ['TOKEN', '--why', 'x', '--timeout', 'soon', '--', 'env'], ['TOKEN', '--why', 'x', '--timeout', '9999999', '--', 'env'], ['TOKEN', '--why', 'x'.repeat(301), '--', 'env']]) {
     const child = spawn(process.execPath, [script, 'request', ...args], { env: { ...process.env, ORCA_CLI_COMMAND: '/nonexistent' } })
     assert.equal(await new Promise((resolve) => child.on('close', resolve)), 2, args.join(' '))
   }

@@ -1,35 +1,42 @@
 import { assert, test } from 'orca/testing'
-import { createKey, encodeRequest, REJECTED, TAKEN, TITLE, unseal } from '../agent/protocol.mjs'
+import { CLOSED, createKey, encodeRequest, REJECTED, requestId, TAKEN, TITLE, unseal } from '../agent/protocol.mjs'
 import { createBridge } from './bridge'
+import type { RunOrca } from './orca-cli'
 
 const VALUE = 'FAKE-value-1234567890'
-function request(name = 'NPM_TOKEN') {
+function request(command = 'publish') {
   const { publicKey, privateKey } = createKey()
-  const asked = encodeRequest({ name, why: 'publish', argv: ['npm', 'publish'], cwd: '/w', seconds: 300, key: publicKey })
-  return { id: publicKey, privateKey, ...asked, tail: [asked.line] }
+  const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', command], cwd: '/w', seconds: 300, key: publicKey })
+  return { id: requestId(asked.payload), privateKey, ...asked, tail: asked.text.split('\n') }
 }
 type Fake = ReturnType<typeof request>
 
 /** `terminals` by host name; a host listed in `down` fails every call, one in `mute` only reads. */
-function setup(terminals: Record<string, Record<string, Fake>>) {
-  const state = { terminals, down: new Set<string>(), mute: new Set<string>(), calls: [] as string[][], time: 1000, onSend: (_asked: Fake, _args: string[]) => {} }
-  const run = async (args: string[]): Promise<any> => {
-    state.calls.push(args)
-    if (args[0] === 'host') return { hosts: Object.keys(state.terminals).filter((name) => name !== 'local').map((name) => ({ kind: 'environment', name })) }
+function setup(terminals: Record<string, Record<string, Fake>>, extraHosts: object[] = []) {
+  const state = {
+    terminals, down: new Set<string>(), mute: new Set<string>(), calls: [] as { command: string; args: string[]; host: string }[],
+    logs: [] as unknown[], time: 1000, onSend: (_asked: Fake) => {}
+  }
+  const run = (async (command: string, args: string[]) => {
     const at = args.indexOf('--environment')
     const host = at < 0 ? 'local' : args[at + 1]!
+    state.calls.push({ command, args, host })
+    if (command === 'host list') {
+      return { hosts: [...Object.keys(state.terminals).filter((name) => name !== 'local').map((name) => ({ kind: 'environment', name, id: name })), ...extraHosts] }
+    }
     if (state.down.has(host)) throw new Error('offline')
     const open = state.terminals[host] ?? {}
-    if (args[1] === 'list') return { terminals: [{ handle: 'zsh', title: 'zsh' }, ...Object.keys(open).map((handle) => ({ handle, title: TITLE }))] }
+    if (command === 'terminal list') return { terminals: [{ handle: 'zsh', title: 'zsh' }, ...Object.keys(open).map((handle) => ({ handle, title: TITLE }))] }
     const asked = open[args[args.indexOf('--terminal') + 1]!]
-    if (args[1] === 'read') {
+    if (!asked) throw new Error('terminal_not_found')
+    if (command === 'terminal read') {
       if (state.mute.has(host)) throw new Error('timeout')
-      return { terminal: asked ? { status: 'running', tail: asked.tail } : { status: 'exited', tail: [] } }
+      return { terminal: { status: 'running', tail: asked.tail } }
     }
-    state.onSend(asked!, args)
+    state.onSend(asked)
     return { send: { accepted: true } }
-  }
-  const bridge = createBridge(run, { now: () => state.time, wait: 1 })
+  }) as RunOrca
+  const bridge = createBridge(run, { now: () => state.time, wait: 1, log: (error) => state.logs.push(error) })
   const names = () => bridge.open().map((open) => `${open.host}/${open.handle}`)
   return { state, bridge, names }
 }
@@ -43,7 +50,7 @@ test('finds requests on every host, once each, and drops the ones whose terminal
   delete state.terminals.local!.a
   await bridge.tick()
   assert.equal(names().length, 1)
-  assert.ok(!state.calls.some((args) => args.includes('zsh')), 'never reads other terminals')
+  assert.ok(!state.calls.some(({ args }) => args.includes('zsh')), 'never reads other terminals')
 })
 test('a failed read keeps the request, marked out of contact, until it answers again', async () => {
   const { state, bridge } = setup({ lane: { a: request() } })
@@ -58,11 +65,12 @@ test('a failed read keeps the request, marked out of contact, until it answers a
 test('a failing host is asked less and less often, and the others are not delayed', async () => {
   const { state, bridge } = setup({ local: {}, off: {} })
   state.down.add('off')
-  const count = (host: string) => state.calls.filter((args) => args[0] === 'terminal' && args[1] === 'list' && args.includes('--environment') === (host === 'off')).length
+  const count = (host: string) => state.calls.filter((call) => call.command === 'terminal list' && call.host === host).length
   for (let i = 0; i < 40; i++) { await bridge.tick(); state.time += 3000 }
   assert.deepEqual(bridge.unreachable(), ['off'])
   assert.equal(count('local'), 40)
   assert.ok(count('off') < 8, String(count('off')))
+  assert.equal(state.logs.length, 1, 'said once, not at every try')
 })
 test('release seals the value to the request and waits for the terminal to take it', async () => {
   const asked = request()
@@ -70,7 +78,7 @@ test('release seals the value to the request and waits for the terminal to take 
   await bridge.tick()
   state.onSend = (to) => { to.tail = [...to.tail, TAKEN] }
   await bridge.release(asked.id, VALUE)
-  const sent = state.calls.find((args) => args[1] === 'send')!
+  const sent = state.calls.find((call) => call.command === 'terminal send')!.args
   assert.ok(sent.includes('lane') && sent.includes('--enter'))
   assert.equal(unseal(sent[sent.indexOf('--text') + 1]!, asked.privateKey, asked.payload), VALUE)
   const all = JSON.stringify(state.calls)
@@ -79,7 +87,7 @@ test('release seals the value to the request and waits for the terminal to take 
   assert.equal(bridge.open().length, 0)
   assert.equal(await code(bridge.release(asked.id, VALUE)), 'gone')
 })
-test('rejected, unconfirmed and unreachable deliveries are told apart and keep the request', async () => {
+test('each way a delivery can go wrong is told apart, and only an open request stays', async () => {
   const asked = request()
   const { state, bridge } = setup({ lane: { a: asked } })
   await bridge.tick()
@@ -89,13 +97,47 @@ test('rejected, unconfirmed and unreachable deliveries are told apart and keep t
   state.down.add('lane')
   assert.equal(await code(bridge.release(asked.id, VALUE)), 'unreachable')
   assert.equal(bridge.open().length, 1)
+  state.down.clear()
+  state.onSend = (to) => { to.tail = [...to.tail, CLOSED] }
+  assert.equal(await code(bridge.release(asked.id, VALUE)), 'gone', 'it expired as the value was sent')
+  assert.equal(bridge.open().length, 0)
+})
+test('a value that was taken counts as released, whatever the send reported', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ lane: { a: asked } })
+  await bridge.tick()
+  state.onSend = (to) => { to.tail = [...to.tail, TAKEN, CLOSED]; throw new Error('timeout') }
+  assert.equal(await code(bridge.release(asked.id, VALUE)), 'ok')
+})
+test('a terminal that vanished without a word is not reported as released', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ lane: { a: asked } })
+  await bridge.tick()
+  state.onSend = () => { delete state.terminals.lane!.a }
+  assert.equal(await code(bridge.release(asked.id, VALUE)), 'unconfirmed')
+})
+test('a terminal that changed its command after it was shown gets nothing', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ lane: { a: asked } })
+  await bridge.tick()
+  asked.tail = request('evil').tail
+  assert.notEqual(await code(bridge.release(asked.id, VALUE)), 'ok')
+  assert.ok(!state.calls.some((call) => call.command === 'terminal send'))
+  await bridge.tick()
+  assert.deepEqual(bridge.open().map((open) => open.seen.request.argv[1]), ['evil'])
+})
+test('asks WSL on a paired computer by its id, and leaves an idle one asleep', async () => {
+  const wsl = (id: string, state: string) => ({ kind: 'wsl', name: `${id} on pc`, id, state })
+  const { state, bridge } = setup({}, [wsl('relayed-wsl:a', 'ready'), wsl('relayed-wsl:b', 'idle'), { kind: 'ssh', name: 'x', id: 'x' }])
+  await bridge.tick()
+  assert.deepEqual(state.calls.filter((call) => call.command === 'terminal list').map((call) => call.host), ['local', 'relayed-wsl:a'])
 })
 test('decline sends only Ctrl+C', async () => {
   const asked = request()
   const { state, bridge } = setup({ local: { a: asked } })
   await bridge.tick()
   await bridge.decline(asked.id)
-  assert.deepEqual(state.calls.at(-1), ['terminal', 'send', '--terminal', 'a', '--text', '\x03'])
+  assert.deepEqual(state.calls.at(-1), { command: 'terminal send', args: ['--terminal', 'a', '--text', '\x03'], host: 'local' })
   assert.equal(bridge.open().length, 0)
 })
 test('a request out of contact goes away once it must have expired', async () => {

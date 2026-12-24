@@ -3,7 +3,16 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
-export type RunOrca = (args: string[]) => Promise<any>
+/** What this plugin reads of each command's `--json` answer. */
+export type OrcaAnswers = {
+  'host list': { hosts: { kind: 'local' | 'ssh' | 'environment' | 'wsl'; name: string; id: string; state?: string }[] }
+  'terminal list': { terminals: { handle: string; title?: string | null }[] }
+  'terminal read': { terminal: { status: 'running' | 'exited' | 'unknown'; tail: string[] } }
+  'terminal send': { send: { accepted: boolean } }
+  'plugin list': { plugins: { pluginKey: string; status: string }[] }
+  'plugin open': unknown
+}
+export type RunOrca = <C extends keyof OrcaAnswers>(command: C, args: string[]) => Promise<OrcaAnswers[C]>
 
 function findOrca(env = process.env, execPath = process.execPath): string {
   const [contents] = /^.*?\.app\/Contents/.exec(execPath) ?? []
@@ -18,13 +27,14 @@ function findOrca(env = process.env, execPath = process.execPath): string {
 
 export function orcaCli(): RunOrca {
   const orca = findOrca()
-  return (args) => new Promise((resolve, reject) => {
-    execFile(orca, [...args, '--json'], { timeout: 15_000, windowsHide: true, maxBuffer: 8 << 20 }, (_error, stdout) => {
+  return (command, args) => new Promise((resolve, reject) => {
+    execFile(orca, [...command.split(' '), ...args, '--json'], { timeout: 15_000, windowsHide: true, maxBuffer: 8 << 20 }, (_error, stdout) => {
+      // Never the arguments in an error: they may hold a sealed value.
       try {
         const answer = JSON.parse(stdout.slice(stdout.indexOf('{')))
         if (answer.ok) resolve(answer.result)
-        else reject(new Error(String(answer.error?.code ?? 'orca refused')))
-      } catch { reject(new Error('orca did not answer')) }
+        else reject(new Error(`orca ${command}: ${answer.error?.message ?? 'refused'}`))
+      } catch { reject(new Error(`orca ${command}: no answer`)) }
     })
   })
 }

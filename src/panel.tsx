@@ -47,7 +47,7 @@ async function forget(name: string): Promise<void> {
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('cofre.changed', show))
-  void plugin.request('cofre.list').then(show)
+  plugin.request('cofre.list').then(show, () => set(note, { tone: 'danger', text: text().errors.failed }))
 }
 
 function RequestCard({ request }: { request: Pending }) {
@@ -78,7 +78,7 @@ function RequestCard({ request }: { request: Pending }) {
         )}
         <Row gap="xs" justify="end">
           <Button variant="ghost" disabled={draft.sending} onPress={() => decline(request)}>{t.decline}</Button>
-          <Button disabled={draft.sending} onPress={() => release(request)}>{t.release}</Button>
+          <Button variant="solid" tone="accent" disabled={draft.sending} onPress={() => release(request)}>{t.release}</Button>
         </Row>
       </Stack>
     </Card>

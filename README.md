@@ -48,6 +48,7 @@ skills folder, or paste its text into your `AGENTS.md`.
 - The value stays out of the chat, the agent's context and the terminal history.
 - It travels encrypted to a key made for that one request. The key is tied to the command you saw: if
   the command is changed, the value does not open.
+- You approve the exact file that runs (`/usr/bin/npm`, not just `npm`).
 - The value is masked in the command's output, also in base64, hex, URL and JSON form.
 
 ## What it does not protect
@@ -56,13 +57,16 @@ skills folder, or paste its text into your `AGENTS.md`.
   Read the command. If it runs a script, the script can do anything.
 - **It is not a sandbox.** Another process with the same user on that machine can read a running
   command's environment, or make a request that looks real.
-- Masking covers common encodings. A command that transforms the value in another way can reveal it.
+- Masking covers common encodings. A command that transforms the value in another way can reveal it,
+  and in a value with several lines, a line under 6 characters is not masked on its own.
 
 ## Limits
 
 - The Orca app must be open; a server without a window cannot show the panel.
 - Agents in native Windows shells are not supported. Use WSL.
-- A value can have up to 8 KB. The command does not read from standard input.
+- A value can have up to 8 KB. Spaces around it are removed.
+- The command gets the agent's `PATH` and folder, but not its other variables or its standard input. To
+  pass a variable, put it in the command, where you can see it: `-- env AWS_PROFILE=dev aws s3 ls`.
 
 ## Develop
 
@@ -72,6 +76,8 @@ orca plugin validate .   # the plugin
 orca plugin test .
 orca plugin check .
 ```
+
+CI runs only `npm test`: the `orca plugin` commands need an installed Orca.
 
 `agent/` runs next to the agent and shares `protocol.mjs` with the plugin. `src/bridge.ts` finds and
 answers requests through the Orca CLI, `src/worker.ts` holds the state and saved secrets, and

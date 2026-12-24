@@ -3,9 +3,11 @@
 // The terminal prints an announcement holding a one-time public key. The plugin answers with the
 // value sealed to that key. The key derivation covers the whole announcement, so an answer opens
 // only for the request, and the exact command, that the person saw.
-import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto'
 
 const VERSION = 1
+/** Orca keeps only part of a very long line, so the announcement is printed in short ones. */
+const LINE = 64
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 const ANNOUNCEMENT = /COFRE-BEGIN\s*([\w-]+)\s*COFRE-END/
 const ANSWER = /COFRE1:([\w-]+)/
@@ -16,6 +18,7 @@ export const REJECTED = 'COFRE-REJECTED'
 export const CLOSED = 'COFRE-CLOSED'
 /** Keeps an announcement well inside what `orca terminal read` returns. */
 export const MAX_REQUEST_BYTES = 6000
+export const MAX_WHY = 300
 /** Keeps a sealed value well inside the Windows command line limit. */
 export const MAX_VALUE_BYTES = 8192
 
@@ -31,10 +34,12 @@ const publicKeyFrom = (x) => createPublicKey({ key: { kty: 'OKP', crv: 'X25519',
 /** `payload` is the exact text both sides feed to the key derivation. */
 export function encodeRequest({ name, why, argv, cwd, seconds, key }) {
   const payload = Buffer.from(JSON.stringify({ v: VERSION, name, why, argv, cwd, seconds, key })).toString('base64url')
-  return { payload, line: `COFRE-BEGIN ${payload} COFRE-END` }
+  return { payload, text: ['COFRE-BEGIN', ...payload.match(new RegExp(`.{1,${LINE}}`, 'g')), 'COFRE-END'].join('\n') }
 }
+/** Names a request by everything it says, so a changed command is another request. */
+export const requestId = (payload) => createHash('sha256').update(payload).digest('base64url')
 
-/** Finds an announcement in terminal output, where wrapping may have split it across lines. */
+/** Finds an announcement in the lines of a terminal, however it was wrapped. */
 export function findRequest(lines) {
   const text = lines.join('')
   const payload = ANNOUNCEMENT.exec(text)?.[1]
@@ -50,7 +55,7 @@ export function findRequest(lines) {
     return {
       request: { name, why, argv, cwd, seconds, key },
       payload,
-      ended: text.includes(TAKEN) || text.includes(CLOSED),
+      closed: text.includes(CLOSED),
       taken: text.includes(TAKEN),
       rejections: text.split(REJECTED).length - 1
     }
@@ -60,7 +65,7 @@ export function findRequest(lines) {
 }
 
 const derive = (privateKey, publicKey, payload) =>
-  Buffer.from(hkdfSync('sha256', diffieHellman({ privateKey, publicKey }), '', `orca-cofre/${VERSION} ${payload}`, 32))
+  Buffer.from(hkdfSync('sha256', diffieHellman({ privateKey, publicKey }), '', `orca-cofre/${VERSION} ${requestId(payload)}`, 32))
 
 export function seal(value, { request, payload }) {
   const mine = createKey()

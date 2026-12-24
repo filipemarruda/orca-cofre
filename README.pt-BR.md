@@ -49,6 +49,7 @@ do agente, ou cole o texto no seu `AGENTS.md`.
 - O valor fica fora da conversa, do contexto do agente e do histórico do terminal.
 - Ele viaja criptografado para uma chave criada só para aquele pedido. A chave está ligada ao comando
   que você viu: se o comando mudar, o valor não abre.
+- Você aprova o arquivo exato que roda (`/usr/bin/npm`, não só `npm`).
 - O valor é mascarado na saída do comando, também em base64, hexadecimal, URL e JSON.
 
 ## O que ele não protege
@@ -57,12 +58,19 @@ do agente, ou cole o texto no seu `AGENTS.md`.
   Leia o comando. Se ele roda um script, o script pode fazer qualquer coisa.
 - **Não é uma sandbox.** Outro processo do mesmo usuário naquela máquina pode ler o ambiente de um
   comando em execução, ou criar um pedido que parece verdadeiro.
-- A máscara cobre codificações comuns. Um comando que transforme o valor de outro jeito pode revelá-lo.
+- A máscara cobre codificações comuns. Um comando que transforme o valor de outro jeito pode revelá-lo,
+  e em um valor de várias linhas, uma linha com menos de 6 caracteres não é mascarada sozinha.
 
 ## Limites
 
 - O Orca precisa estar aberto; um servidor sem janela não mostra o painel.
 - Agentes em shells nativos do Windows não são suportados. Use o WSL.
-- O valor pode ter até 8 KB. O comando não lê da entrada padrão.
+- O valor pode ter até 8 KB. Espaços em volta dele são removidos.
+- O comando recebe o `PATH` e a pasta do agente, mas não as outras variáveis nem a entrada padrão. Para
+  passar uma variável, coloque no comando, onde você a vê: `-- env AWS_PROFILE=dev aws s3 ls`.
+
+## Desenvolver
+
+Veja [Develop](README.md#develop), em inglês.
 
 [MIT](LICENSE)

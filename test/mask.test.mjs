@@ -17,6 +17,21 @@ test('hides the value and the encodings tools print', () => {
   }
   assert.equal(mask('nothing secret'), 'nothing secret')
 })
+test('hides encodings that were wrapped into lines', () => {
+  const long = 'FAKE-' + '0123456789'.repeat(12)
+  for (const [encoding, width] of [['base64', 76], ['hex', 60]]) {
+    const lines = Buffer.from(`user:${long}`).toString(encoding).match(new RegExp(`.{1,${width}}`, 'g'))
+    const out = masker('T', long)(lines.join('\n'))
+    assert.match(out, /\[redacted:T\]/)
+    assert.ok(out.length < 40, out)
+  }
+})
+test('hides the escapes of other JSON and URL writers', () => {
+  const value = 'FAKE <a&b> é/ (x)'
+  const shown = [String.raw`FAKE \u003ca\u0026b\u003e é/ (x)`, String.raw`FAKE <a&b> \u00e9/ (x)`, 'FAKE+%3Ca%26b%3E+%C3%A9%2F+(x)',
+    'FAKE%20%3ca%26b%3e%20%c3%a9%2f%20%28x%29', 'FAKE%20%3Ca%26b%3E%20%C3%A9/%20%28x%29']
+  for (const text of shown) assert.equal(masker('T', value)(text), '[redacted:T]', text)
+})
 test('hides each line of a value with several lines', () => {
   assert.equal(masker('T', 'first-line\nsecond-line')('> second-line'), '> [redacted:T]')
 })
