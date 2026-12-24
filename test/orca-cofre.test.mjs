@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { after, test as nodeTest } from 'node:test'
 import { findRequest, MAX_VALUE_BYTES, seal } from '../agent/protocol.mjs'
 
-// `orca plugin test` on Windows also finds this file; the script itself runs only on Linux and macOS, and `script` differs on macOS.
-const test = process.platform === 'linux' ? nodeTest : nodeTest.skip
+// `orca plugin test` on Windows also finds this file; the script itself runs only on Linux and macOS.
+const test = process.platform === 'win32' ? nodeTest.skip : nodeTest
 const VALUE = 'FAKE-value-1234567890'
 const script = fileURLToPath(new URL('../agent/orca-cofre.mjs', import.meta.url))
 const root = mkdtempSync(join(tmpdir(), 'cofre-test-'))
@@ -38,7 +38,7 @@ console.log(${JSON.stringify(JSON.stringify(answer))})`)
   for (const name of ['stdout', 'stderr']) requester[name].setEncoding('utf8').on('data', (text) => { out[name] += text })
   const ended = new Promise((resolve) => requester.on('close', (code) => resolve({ code, ...out })))
   const command = await until(() => existsSync(join(home, 'create')) && readFileSync(join(home, 'create'), 'utf8'), 'the terminal')
-  const pty = spawn('script', ['-qfec', command, '/dev/null'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ORCA_TERMINAL_HANDLE: 't' } })
+  const pty = spawn('python3', [fileURLToPath(new URL('terminal.py', import.meta.url)), command], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ORCA_TERMINAL_HANDLE: 't' } })
   let screen = ''
   pty.stdout.setEncoding('utf8').on('data', (text) => { screen += text })
   const found = await until(() => findRequest(screen.split(/\r?\n/)), 'the announcement')
