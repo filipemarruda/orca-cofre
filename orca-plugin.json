@@ -15,8 +15,8 @@
   "main": "src/worker.ts",
   "contributes": {
     "commands": [{ "id": "cofre.open", "title": "Cofre: open the panel" }],
-    "statusBarItems": [{ "id": "cofre", "text": "Cofre", "icon": "bell", "tooltip": "Cofre: secrets your agents asked for", "command": "cofre.open" }],
-    "panels": [{ "id": "cofre", "title": "Cofre", "icon": "bell", "entry": "src/panel.tsx", "ui": "components" }]
+    "statusBarItems": [{ "id": "cofre", "text": "Cofre", "tooltip": "Cofre: secrets your agents asked for", "command": "cofre.open" }],
+    "panels": [{ "id": "cofre", "title": "Cofre", "icon": { "path": "M5 3h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM12 8a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM12 6.5v1.5M12 14v1.5M7.5 11h1.5M15 11h1.5M7 19v2M17 19v2" }, "entry": "src/panel.tsx", "ui": "components" }]
   },
   "capabilities": [{ "kind": "storage:own" }, { "kind": "secrets:own" }, { "kind": "notifications:show" }]
 }
