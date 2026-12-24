@@ -25,13 +25,13 @@ async function until(check, what) {
   throw new Error(`timed out waiting for ${what}`)
 }
 
-async function ask(args, env = {}) {
+async function ask(args, env = {}, answer = { ok: true, result: { terminal: { handle: 't' } } }) {
   const home = mkdtempSync(join(root, 'run-'))
   const orca = join(home, 'orca')
   writeFileSync(orca, `#!${process.execPath}
 const fs = require('node:fs'); const args = process.argv.slice(2)
 fs.writeFileSync(${JSON.stringify(home)} + '/' + args[1], args[args.indexOf('--command') + 1])
-console.log(JSON.stringify({ ok: true, result: { terminal: { handle: 't' } } }))`)
+console.log(${JSON.stringify(JSON.stringify(answer))})`)
   chmodSync(orca, 0o755)
   const requester = spawn(process.execPath, [script, 'request', ...args], { env: { ...process.env, ORCA_CLI_COMMAND: orca, TMPDIR: home, ...env } })
   const out = { stdout: '', stderr: '' }
@@ -104,7 +104,7 @@ test('an error after the release does not show the value', async () => {
   const run = await ask(['TOKEN', '--why', 'test', '--', 'true'])
   run.type(`${seal('FAKE\0secret', run.found)}\r`) // no environment variable can hold this
   const { code, stdout, stderr } = await run.ended
-  assert.equal(code, 125)
+  assert.equal(code, 123)
   assert.ok(!`${stdout}${stderr}${run.screen()}`.includes('FAKE'))
 })
 test('the command runs with the PATH the person was shown', async () => {
@@ -130,6 +130,22 @@ test('a command stopped or not started after the release is never called decline
   const broken = await ask(['TOKEN', '--why', 'test', '--', file])
   broken.type(`${seal(VALUE, broken.found)}\r`)
   assert.equal((await broken.ended).code, 123)
+})
+test('a stopped command does not show a half-printed value', async () => {
+  for (const stop of ['sleep 30', 'kill -9 $$']) {
+    const run = await ask(['TOKEN', '--why', 'test', '--', 'sh', '-c', `printf "auth %.12s" "$TOKEN"; ${stop}`])
+    run.type(`${seal(VALUE, run.found)}\r`)
+    await until(() => run.screen().includes('COFRE-TAKEN'), 'the release')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    run.type('\x03')
+    assert.equal((await run.ended).stdout, 'auth [redacted:TOKEN]')
+  }
+})
+test('a terminal that Orca reported as failed but did open still counts', async () => {
+  const run = await ask(['TOKEN', '--why', 'test', '--', 'echo', 'ran'], {}, { ok: false, error: { message: 'runtime_timeout' } })
+  run.type(`${seal(VALUE, run.found)}\r`)
+  const { code, stdout } = await run.ended
+  assert.deepEqual([code, stdout], [0, 'ran\n'])
 })
 test('a release just before the deadline is not cut by it', async () => {
   const run = await ask(['TOKEN', '--why', 'test', '--timeout', '2', '--', 'sh', '-c', 'sleep 3; echo done'])

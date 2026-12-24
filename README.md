@@ -57,7 +57,8 @@ skills folder, or paste its text into your `AGENTS.md`.
   Read the command. If it runs a script, the script can do anything. Programs that it starts by name
   come from its `PATH`: open **PATH it runs with** if a folder you do not trust could be in it.
 - **It is not a sandbox.** Another process with the same user on that machine can read a running
-  command's environment, or make a request that looks real.
+  command's environment, or make a request that looks real. If the command puts the value in a
+  program's arguments (`curl -H "... $TOKEN"`), other users of the machine can see it too.
 - Masking covers common encodings. A command that transforms the value in another way can reveal it.
   A value under about 7 characters is not masked inside longer base64 text, such as a Basic auth header.
 

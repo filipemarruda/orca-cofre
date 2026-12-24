@@ -2,7 +2,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import type { Answer, Pending, Snapshot } from './protocol'
 
-const request: Pending = { id: 'a', host: 'lane', name: 'NPM_TOKEN', why: 'publish', command: 'npm publish', cwd: '/w', path: '/home/me/bin:/bin', saved: false, until: Date.now() + 300_000, reachable: true }
+const request: Pending = { id: 'a', host: 'lane', name: 'NPM_TOKEN', why: 'publish', command: 'npm publish', cwd: '/w', path: ['/home/me/bin', '/bin'], saved: false, until: Date.now() + 300_000, reachable: true }
 const snapshot = (change: Partial<Snapshot> = {}): Snapshot => ({ pending: [request], saved: [], unreachable: [], canSave: true, ...change })
 
 async function open(first: Snapshot, locale = 'en-US') {
@@ -50,7 +50,7 @@ test('a failed delivery says why and keeps what was typed', async () => {
 })
 test('shows the PATH, and an answer that never came is not called a failure', async () => {
   const { state, view } = await open(snapshot())
-  assert.ok(JSON.stringify(view.tree()).includes('PATH it runs with'))
+  assert.ok(JSON.stringify(view.tree()).includes('/home/me/bin\\n/bin'))
   state.fail = true
   await view.type({ role: 'textbox' }, 'FAKE')
   await view.press({ text: 'Release' })

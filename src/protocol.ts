@@ -2,7 +2,7 @@
 export type Failure = 'gone' | 'released' | 'changed' | 'busy' | 'no-value' | 'too-long' | 'unreachable' | 'rejected' | 'unconfirmed' | 'failed'
 export type Answer = { ok: true; notSaved?: boolean } | { ok: false; error: Failure }
 export type Pending = {
-  id: string; host: string; name: string; why: string; command: string; cwd: string; path: string
+  id: string; host: string; name: string; why: string; command: string; cwd: string; path: string[]
   saved: boolean; until: number; reachable: boolean
 }
 export type Snapshot = { pending: Pending[]; saved: string[]; unreachable: string[]; canSave: boolean }

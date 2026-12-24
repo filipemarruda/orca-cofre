@@ -29,6 +29,8 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
   let hostsAt = 0
   const open = new Map<string, OpenRequest>()
   const settled = new Set<string>()
+  /** Kept apart from `open`: a request found again by another route has not gained time. */
+  const deadlines = new Map<string, number>()
 
   async function refreshHosts(): Promise<void> {
     if (now() < hostsAt) return
@@ -37,8 +39,10 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
     try { listed = (await run('host list', ['--include-wsl'])).hosts } catch (error) { return log(error) }
     // `wsl` is WSL on a paired computer. Asking an idle one would wake it, and no agent runs there.
     const usable = listed.filter(({ kind, state }) => kind === 'environment' || (kind === 'wsl' && state === 'ready'))
-    hosts = [newHost('local', ''), ...usable.map(({ name, id }) => newHost(name, id))]
-      .map((host) => hosts.find((known) => known.key === host.key) ?? host)
+    hosts = [newHost('local', ''), ...usable.map(({ name, id }) => newHost(name, id))].map((host) => {
+      const known = hosts.find(({ key }) => key === host.key)
+      return known ? Object.assign(known, { name: host.name }) : host
+    })
     for (const request of open.values()) if (!hosts.includes(request.host)) open.delete(request.id)
   }
 
@@ -78,7 +82,9 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
       if (request && !request.reachable) Object.assign(request, { host, handle, reachable: true })
       if (request) return
       // Counted from now, not from the host's clock, which may differ from ours.
-      open.set(id, { id, host, handle, seen, until: now() + seen.request.seconds * 1000, reachable: true })
+      const until = deadlines.get(id) ?? now() + seen.request.seconds * 1000
+      deadlines.set(id, until)
+      open.set(id, { id, host, handle, seen, until, reachable: true })
     }))
   }
 
@@ -115,6 +121,16 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
     throw new BridgeError(before.taken ? 'released' : 'gone')
   }
 
+  /** What the terminal says once it reacts to an answer; null when it never does. */
+  async function outcome(request: OpenRequest, before: Announcement): Promise<Announcement | null> {
+    for (let i = 0; i < CONFIRM_TRIES; i++) {
+      await new Promise((resolve) => { setTimeout(resolve, wait) })
+      const seen = await look(request)
+      if (seen && (seen.taken || seen.closed || seen.rejections > before.rejections)) return seen
+    }
+    return null
+  }
+
   /** Resolves only once the terminal said it took the value. What the send itself reports is not proof. */
   async function release(id: string, value: string): Promise<void> {
     const { request, before } = await waiting(id)
@@ -125,20 +141,21 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
       if (error instanceof BridgeError) throw error
       log(error) // a timeout: the value may have arrived all the same
     }
-    for (let i = 0; i < CONFIRM_TRIES; i++) {
-      await new Promise((resolve) => { setTimeout(resolve, wait) })
-      const seen = await look(request)
-      if (seen?.taken) return settle(id)
-      if (seen?.closed) { settle(id); throw new BridgeError('gone') }
-      if (seen && seen.rejections > before.rejections) throw new BridgeError('rejected')
-    }
-    throw new BridgeError('unconfirmed')
+    const after = await outcome(request, before)
+    if (!after) throw new BridgeError('unconfirmed')
+    if (after.taken) return settle(id)
+    if (!after.closed) throw new BridgeError('rejected')
+    settle(id)
+    throw new BridgeError('gone')
   }
   async function decline(id: string): Promise<void> {
-    const { request } = await waiting(id)
+    const { request, before } = await waiting(id)
     const sent = await run('terminal send', ['--terminal', request.handle, '--text', '\x03', ...request.host.selector]).catch(log)
     if (!sent?.send.accepted) throw new BridgeError('unreachable')
+    const after = await outcome(request, before)
+    if (!after) throw new BridgeError('unreachable')
     settle(id)
+    if (after.taken) throw new BridgeError('released') // someone released it at the same moment
   }
 
   return {

@@ -36,7 +36,7 @@ export function start(orca: OrcaWorkerApi, run: RunOrca, wait?: number): void {
       saved, unreachable: bridge.unreachable(), canSave: await canSave(),
       pending: bridge.open().map(({ id, host, until, reachable, seen: { request } }) => ({
         id, host: host.name, until, reachable, name: request.name, why: visible(request.why).slice(0, MAX_LABEL),
-        cwd: visible(request.cwd), path: visible(request.path),
+        cwd: visible(request.cwd), path: request.path.split(':').map((folder) => visible(folder || request.cwd)), // empty means the current folder
         command: commandLine(request.argv), saved: saved.includes(request.name)
       }))
     }
@@ -85,8 +85,9 @@ export function start(orca: OrcaWorkerApi, run: RunOrca, wait?: number): void {
     await bridge.release(id, use)
     if (value === null || !save) return { ok: true }
     try {
-      await orca.secrets.set(name, use)
+      // In this order, a failure never leaves a value that the panel does not list.
       await orca.storage.set(SAVED + name, true)
+      await orca.secrets.set(name, use)
       return { ok: true }
     } catch { return { ok: true, notSaved: true } } // the command already has the value
   }))

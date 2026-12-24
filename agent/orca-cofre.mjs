@@ -19,6 +19,7 @@ const USAGE = `usage: orca-cofre request NAME --why "reason" [--timeout SECONDS]
 const EXIT = { usage: 2, unfinished: 123, expired: 124, failed: 125, declined: 126, notFound: 127 }
 const OUTPUT_LIMIT = 1024 * 1024
 const START_MS = 30_000
+const LATE_START_MS = 5000
 const self = fileURLToPath(import.meta.url)
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms) })
 const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`
@@ -68,18 +69,18 @@ function orca(command, args) {
 }
 
 /** Waits for the terminal's verdict; the terminal, not this process, decides when time is up. */
-async function waitForResult(dir) {
-  const startBy = Date.now() + START_MS
+async function waitForResult(dir, problem) {
+  const startBy = Date.now() + (problem ? LATE_START_MS : START_MS)
   for (;;) {
     const terminal = readJson(dir, 'terminal.json')
     const gone = terminal ? !alive(terminal.pid) : Date.now() > startBy
     const result = readJson(dir, 'result.json') // after the check above: a last result is not missed
     if (result) return result
-    if (gone && terminal?.child) {
-      await killGroup(terminal.child) // the terminal was killed outright and could not do this itself
+    if (gone && terminal?.released) {
+      if (terminal.child) await killGroup(terminal.child) // the terminal was killed outright and could not do this itself
       return { status: 'released, but the terminal was closed before the command ended', code: EXIT.unfinished }
     }
-    if (gone) return { status: terminal ? 'the terminal was closed' : 'the terminal did not start', code: EXIT.failed }
+    if (gone) return { status: terminal ? 'the terminal was closed' : problem?.message ?? 'the terminal did not start', code: EXIT.failed }
     await sleep(200)
   }
 }
@@ -101,9 +102,10 @@ async function request(args) {
   try {
     writeJson(dir, 'job.json', { ...job, orca: cli, requester: process.pid })
     const command = `exec ${[process.execPath, self, 'terminal', dir].map(quote).join(' ')}`
-    await orca(cli, ['terminal', 'create', '--title', TITLE, '--command', command])
-    say(0, `asked for ${job.name}; waiting for the answer in Orca's Cofre panel`)
-    const result = await waitForResult(dir)
+    // Orca may report a problem, such as a timeout, about a terminal that did open.
+    const problem = await orca(cli, ['terminal', 'create', '--title', TITLE, '--command', command]).then(() => null, (error) => error)
+    if (!problem) say(0, `asked for ${job.name}; waiting for the answer in Orca's Cofre panel`)
+    const result = await waitForResult(dir, problem)
     process.stdout.write(result.stdout ?? '')
     process.stderr.write(result.stderr ?? '')
     return say(result.code, `${job.name}: ${result.status}`)
@@ -133,6 +135,8 @@ function terminal(dir) {
   const { publicKey, privateKey } = createKey()
   const { payload, text: announcement } = encodeRequest({ ...job, key: publicKey })
   let child = null
+  /** From here on the command may have run, and no outcome may say otherwise. */
+  let released = false
   /** The masked output so far. */
   let output = () => ({})
   let ended = false
@@ -155,10 +159,12 @@ function terminal(dir) {
     process.exit(0)
   }
   const stop = (status, code) =>
-    end(child ? { status: `released, but stopped before the command ended: ${status}`, code: EXIT.unfinished } : { status, code }, { kill: true })
+    end(released ? { status: `released, but stopped before the command ended: ${status}`, code: EXIT.unfinished } : { status, code }, { kill: true })
 
   function run(value) {
     clearTimeout(expiry)
+    released = true
+    writeJson(dir, 'terminal.json', { pid: process.pid, released })
     process.stdout.write(`\n${TAKEN}\n`)
     const [command, ...args] = job.argv
     // Its own process group, so that stopping reaches everything the command started.
@@ -168,7 +174,8 @@ function terminal(dir) {
     const stderr = collect(child.stderr)
     let closed = false
     output = () => ({ stdout: stdout(job.name, value, closed), stderr: stderr(job.name, value, closed) })
-    child.on('close', () => { closed = true })
+    // Stopped by a signal, the command may have left the value half printed.
+    child.on('close', (code) => { closed = code !== null && !ended })
     child.on('error', (error) => end({ status: `released, but ${command} could not start: ${error.code}`, code: EXIT.unfinished }))
     child.on('exit', (code, signal) => {
       const report = () => end({ code: code ?? 128 + constants.signals[signal],
@@ -176,13 +183,13 @@ function terminal(dir) {
       child.on('close', report)
       setTimeout(report, 1000) // something it left in the background may hold the output open
     })
-    if (child.pid) writeJson(dir, 'terminal.json', { pid: process.pid, child: child.pid })
+    if (child.pid) writeJson(dir, 'terminal.json', { pid: process.pid, released, child: child.pid })
   }
 
   process.stdin.setRawMode(true) // echo off before anyone can see the announcement
   process.stdin.setEncoding('utf8').on('data', (chunk) => {
-    if (chunk.includes('\x03')) return stop(child ? 'Ctrl+C in the terminal' : 'declined', EXIT.declined)
-    if (child || ended) return
+    if (chunk.includes('\x03')) return stop(released ? 'Ctrl+C in the terminal' : 'declined', EXIT.declined)
+    if (released || ended) return
     input += chunk
     const newline = input.search(/[\r\n]/)
     if (newline < 0) return

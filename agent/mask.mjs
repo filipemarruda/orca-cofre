@@ -6,7 +6,7 @@ const MIN_BASE64 = 6
 const JSON_ESCAPES = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
 const BASE64_CHAR = /[\w+/-]/
 /** An escape, or a character of several bytes, that a cut left unfinished. */
-const HALF_ESCAPE = /\ufffd*(?:%[0-9a-f]?|\\(?:u[0-9a-f]{0,3})?)?$/i
+const HALF_ESCAPE = /\ufffd{0,3}(?:%[0-9a-f]?|\\(?:u[0-9a-f]{0,3})?)?$/i
 
 /** A text, and for each of its characters where the original ones start and end. */
 const original = (text) => ({ text, from: (i) => i, to: (i) => i + 1 })
@@ -51,31 +51,39 @@ function base64Forms(value) {
   }).filter((form) => form.length >= MIN_BASE64)
 }
 
-/** Calls `found` with the original range of each place `needle` is in; `cut` also finds its start at the end. */
-function search(view, needle, cut, found) {
-  for (let i = view.text.indexOf(needle); i >= 0; i = view.text.indexOf(needle, i + 1)) found(view.from(i), view.to(i + needle.length - 1))
+const isBase64 = (char) => char !== undefined && BASE64_CHAR.test(char)
+
+/**
+ * The original ranges of each place `needle` is in; `cut` also finds its start at the end. With
+ * `edges`, a base64 character next to it is included: it holds a few bits of the value too.
+ */
+function* search(view, needle, { cut, edges = false }) {
+  const { text } = view
+  const range = (from, to) => [
+    view.from(edges && isBase64(text[from - 1]) ? from - 1 : from),
+    to === Infinity ? to : view.to(edges && isBase64(text[to]) ? to : to - 1)
+  ]
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) yield range(i, i + needle.length)
   if (!cut) return
-  const end = view.text.replace(HALF_ESCAPE, '').length
+  const end = text.replace(HALF_ESCAPE, '').length
   for (let length = Math.min(needle.length, end); length > 0; length--) {
-    if (needle.startsWith(view.text.slice(end - length, end))) return found(view.from(end - length), Infinity)
+    if (needle.startsWith(text.slice(end - length, end))) return yield range(end - length, Infinity)
   }
 }
 
 /** `cut`: the text was stopped before its end, so it may finish with the start of the value. */
 export function mask(name, value, output, { cut = false } = {}) {
-  const ranges = []
   const text = original(output)
-  const found = (from, to) => { ranges.push([from, to]) }
   const json = fromJson(text)
-  for (const view of new Set([text, json, fromJson(json), fromUrl(text), fromForm(text)])) search(view, value, cut, found)
-
-  const line = unbroken(text)
   const hex = Buffer.from(value).toString('hex')
-  for (const form of [hex, hex.toUpperCase()]) search(line, form, cut, found)
-  // The characters next to a base64 piece hold a few bits of the value too.
-  const isBase64 = (at) => BASE64_CHAR.test(output[at] ?? '')
-  for (const form of new Set(base64Forms(value))) {
-    search(line, form, cut, (from, to) => found(isBase64(from - 1) ? from - 1 : from, isBase64(to) ? to + 1 : to))
+  const base64 = new Set(base64Forms(value))
+  const ranges = []
+  for (const view of new Set([text, json, fromJson(json), fromUrl(text), fromForm(text)])) {
+    ranges.push(...search(view, value, { cut }))
+    const line = unbroken(view)
+    const lower = { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) }
+    ranges.push(...search(lower, hex, { cut }))
+    for (const form of base64) ranges.push(...search(line, form, { cut, edges: true }))
   }
 
   let out = ''

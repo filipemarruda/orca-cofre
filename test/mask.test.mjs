@@ -20,7 +20,11 @@ test('hides the value however a tool wrote it, and nothing around it', () => {
     hex: b64(VALUE, 'hex'),
     HEX: b64(VALUE, 'hex').toUpperCase(),
     base64: b64(VALUE).replace(/=+$/, ''),
-    base64url: b64(VALUE, 'base64url')
+    base64url: b64(VALUE, 'base64url'),
+    'mixed case hex': b64(VALUE, 'hex').replace('a', 'A'),
+    'base64 in JSON': b64(VALUE).replace(/=+$/, '').replaceAll('/', '\\/').replaceAll('+', '\\u002B'),
+    'base64 in a URL': encodeURIComponent(b64(VALUE).replace(/=+$/, '')),
+    'wrapped base64 in JSON': wrap(b64(VALUE).replace(/=+$/, ''), 20).replaceAll('\n', '\\n')
   }
   for (const [what, text] of Object.entries(shown)) assert.equal(mask('T', VALUE, `<${text}> ${text}`), '<[redacted:T]> [redacted:T]', what)
   assert.equal(mask('T', VALUE, 'nothing secret, 100% \\ sure + %zz'), 'nothing secret, 100% \\ sure + %zz')
@@ -39,6 +43,10 @@ test('base64 of a longer text shows no character that depends on the value', () 
   for (const before of ['', 'u', 'us']) for (const value of ['FAKE-12345', 'FAKE-123456', 'FAKE-1234567']) {
     const encoded = (last) => mask('T', `${value}${last}`, b64(`${before}${value}${last}\n`))
     assert.equal(encoded('a'), encoded('z'))
+    for (let width = 5; width < 30; width++) {
+      const lines = (last) => mask('T', `${value}${last}`, wrap(b64(`${before}${value}${last}\n`), width))
+      assert.equal(lines('a'), lines('z'))
+    }
   }
 })
 test('output cut in the middle of the value leaks no part of it, and keeps the rest', () => {
@@ -52,5 +60,6 @@ test('output cut in the middle of the value leaks no part of it, and keeps the r
 test('is fast enough for the most output it can get', () => {
   const started = Date.now()
   mask('T', 'F'.repeat(8191) + 'x', 'F%41\\n+\n'.repeat(131072), { cut: true })
+  mask('T', 'FAKE-value', '\ufffd'.repeat(1 << 20) + 'x', { cut: true })
   assert.ok(Date.now() - started < 8000, `${Date.now() - started} ms`)
 })

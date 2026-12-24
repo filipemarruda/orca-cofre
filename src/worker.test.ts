@@ -8,7 +8,7 @@ const VALUE = 'FAKE-value-1234567890'
 async function boot(count: number, protection = 'os-keyring', results = {}) {
   const terminals = new Map(Array.from({ length: count }, (_, i) => {
     const { publicKey } = createKey()
-    const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 300, key: publicKey })
+    const asked = encodeRequest({ name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: ':/bin', seconds: 300, key: publicKey })
     return [`t${i}`, { id: requestId(asked.payload), tail: asked.text.split('\n') }]
   }))
   const calls: { command: string; args: string[] }[] = []
@@ -56,7 +56,9 @@ test('a double click delivers once', async () => {
 test('notifies and opens the panel once per request, and reports a missing key store', async () => {
   const { host, worker, calls } = await boot(1, 'unavailable')
   await new Promise((resolve) => setTimeout(resolve, 50))
-  assert.equal((await worker.request('cofre.list')).canSave, false)
+  const { canSave, pending } = await worker.request('cofre.list')
+  assert.equal(canSave, false)
+  assert.deepEqual(pending[0]!.path, ['/w', '/bin'], 'an empty entry means the current folder')
   assert.equal(host.callsOf('notifications.show').length, 1)
   assert.deepEqual(calls.filter((call) => call.command === 'plugin open').map((call) => call.args), [['someone.cofre', '--panel', 'cofre']])
   await worker.deactivate()

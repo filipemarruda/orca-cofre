@@ -59,7 +59,8 @@ do agente, ou cole o texto no seu `AGENTS.md`.
   que ele chama pelo nome vêm do `PATH`: abra **PATH com que ele roda** se puder haver ali uma pasta
   em que você não confia.
 - **Não é uma sandbox.** Outro processo do mesmo usuário naquela máquina pode ler o ambiente de um
-  comando em execução, ou criar um pedido que parece verdadeiro.
+  comando em execução, ou criar um pedido que parece verdadeiro. Se o comando puser o valor
+  nos argumentos de um programa (`curl -H "... $TOKEN"`), outros usuários da máquina também podem vê-lo.
 - A máscara cobre codificações comuns. Um comando que transforme o valor de outro jeito pode revelá-lo.
   Um valor com menos de uns 7 caracteres não é mascarado dentro de um base64 maior, como um cabeçalho Basic.
 

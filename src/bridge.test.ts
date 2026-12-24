@@ -136,8 +136,9 @@ test('decline sends only Ctrl+C', async () => {
   const asked = request()
   const { state, bridge } = setup({ local: { a: asked } })
   await bridge.tick()
+  state.onSend = (to) => { to.tail = [...to.tail, CLOSED] }
   await bridge.decline(asked.id)
-  assert.deepEqual(state.calls.at(-1), { command: 'terminal send', args: ['--terminal', 'a', '--text', '\x03'], host: 'local' })
+  assert.deepEqual(state.calls.filter((call) => call.command === 'terminal send'), [{ command: 'terminal send', args: ['--terminal', 'a', '--text', '\x03'], host: 'local' }])
   assert.equal(bridge.open().length, 0)
 })
 test('a request that already took its value is not declined, and its command is left alone', async () => {
@@ -147,6 +148,29 @@ test('a request that already took its value is not declined, and its command is 
   asked.tail = [...asked.tail, TAKEN]
   assert.equal(await code(bridge.decline(asked.id)), 'released')
   assert.ok(!state.calls.some((call) => call.command === 'terminal send'))
+})
+test('a release that wins against a decline is not reported as declined', async () => {
+  const asked = request()
+  const { state, bridge } = setup({ local: { a: asked } })
+  await bridge.tick()
+  state.onSend = (to) => { to.tail = [...to.tail, TAKEN, CLOSED] }
+  assert.equal(await code(bridge.decline(asked.id)), 'released')
+})
+test('a host that goes away does not give its request more time, and a renamed one shows its new name', async () => {
+  const asked = request()
+  const host = { kind: 'environment', name: 'staging', id: 'x' }
+  const { state, bridge } = setup({}, [host])
+  state.terminals = { local: {}, y: { a: asked } }
+  await bridge.tick()
+  const { until } = bridge.open()[0]!
+  state.terminals = { local: { a: asked } }
+  host.name = 'PRODUCTION'
+  state.down.add('x')
+  state.time += 31_000
+  await bridge.tick()
+  await bridge.tick()
+  assert.deepEqual(bridge.open().map((open) => [open.host.name, open.until]), [['local', until]])
+  assert.deepEqual(bridge.unreachable(), ['PRODUCTION'])
 })
 test('a request seen by two routes uses the one that works', async () => {
   const asked = request()

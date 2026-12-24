@@ -65,7 +65,7 @@ function RequestCard({ request }: { request: Pending }) {
         <Text size="xs" muted>{t.only}</Text>
         <CodeView code={request.command} label={t.command} wrap />
         <Text muted size="xs">{request.cwd}</Text>
-        <Collapsible title={t.path}><Text muted size="xs">{request.path.split(':').join('\n')}</Text></Collapsible>
+        <Collapsible title={t.path}><CodeView code={request.path.join('\n')} label="PATH" wrap /></Collapsible>
         {asksValue(request) ? (
           <Stack gap="sm">
             <Input label={t.valueOf(request.name)} type="password" value={draft.value} onChange={(value: string) => edit(request.id, { value })} />
