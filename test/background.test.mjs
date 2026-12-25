@@ -83,6 +83,7 @@ test('background prints the code and returns before the answer', async () => {
   assert.match(run.asked.stdout, /^[abcdefghjkmnpqrstuvwxyz23456789]{8}\n$/)
   assert.equal(run.found.request.seconds, 86_400)
   assert.deepEqual(await run.result(), { code: run.code, name: 'TOKEN', state: 'waiting', exit: null, status: 'waiting for an answer', stdout: '', stderr: '' })
+  assert.equal((await cofre(['result', run.code], run.env)).stderr, 'orca-cofre: waiting, exit -: waiting for an answer\n')
   const { pid, id, until: deadline, ...others } = run.terminal()
   assert.deepEqual(others, {})
   assert.equal(id, requestId(run.found.payload))
@@ -242,6 +243,22 @@ test('a killed terminal gives lost, also when its pid was reused', async () => {
   const released = await run.result()
   assert.deepEqual([released.state, released.exit], ['lost', 123])
   assert.match(released.status, /may/)
+})
+test('result ends with a short line that a long output cannot hide', async () => {
+  const { home, env } = fakeOrca()
+  const dir = join(home, 'state', 'orca-cofre', 'abcdefgh')
+  mkdirSync(dir, { recursive: true })
+  const status = 'released; the command exited with 7'
+  for (const [name, value] of Object.entries({ job: { name: 'TOKEN' }, terminal: { pid: 1 }, result: { state: 'done', code: 7, status, stdout: 'x'.repeat(2 ** 20), stderr: 'y'.repeat(2 ** 20) } })) {
+    writeFileSync(join(dir, `${name}.json`), JSON.stringify(value))
+  }
+  const child = spawn('sh', ['-c', '"$0" "$1" result abcdefgh 2>&1', process.execPath, script], { env: { ...process.env, ...env } })
+  let both = ''
+  child.stdout.setEncoding('utf8').on('data', (text) => { both += text })
+  assert.equal(await new Promise((resolve) => child.on('close', resolve)), 0)
+  const [json, last, ...more] = both.split('\n')
+  assert.equal(JSON.parse(json).stderr.length, 2 ** 20)
+  assert.deepEqual([last, ...more], [`orca-cofre: done, exit 7: ${status}`, ''])
 })
 test('result refuses what is not the code of a request', async () => {
   const { home, env } = fakeOrca()

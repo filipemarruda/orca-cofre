@@ -55,15 +55,19 @@ k7m2x9qd
 orca-cofre: asked for NPM_TOKEN; the answer will come to this conversation as a message
 $ orca-cofre result k7m2x9qd
 {"code":"k7m2x9qd","name":"NPM_TOKEN","state":"done","exit":0,...}
+orca-cofre: done, exit 0: released; the command exited with 0
 ```
 
 - Só funciona dentro de uma conversa de agente do Orca (`ORCA_AGENT_SESSION_ID`).
 - Você tem 24 horas para responder (`--timeout`). O comando é encerrado depois de 1 hora (`--run-timeout`).
+- O painel conta a partir de quando viu o pedido pela primeira vez, então pode restar menos tempo do
+  que ele mostra.
 - A saída mascarada fica na máquina do agente, em `~/.local/state/orca-cofre`. O próximo pedido em
   segundo plano apaga os resultados com mais de 7 dias.
-- Se essa máquina reiniciar, ou se o terminal do pedido for morto (`kill -9`, falta de memória), nenhuma
-  mensagem é enviada e `orca-cofre result` responde `lost`. Se ele foi morto, um comando que você já
-  tinha liberado pode continuar rodando, até além do limite.
+- Se essa máquina ou o Orca reiniciar, ou se o Orca estiver fechado quando o pedido terminar, a mensagem
+  pode não chegar; `orca-cofre result CODE` ainda diz como ele terminou. Responde `lost` se a máquina
+  reiniciou ou se o terminal do pedido foi morto (`kill -9`, falta de memória). Se ele foi morto, um comando
+  que você já tinha liberado pode continuar rodando, até além do limite.
 
 ## O que ele protege
 

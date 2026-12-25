@@ -148,7 +148,9 @@ async function request(args) {
 
 function result(args) {
   const state = args.length === 1 ? readState(args[0]) : null
-  if (state) console.log(JSON.stringify(state))
+  process.stdout.on('error', () => {}) // whoever reads it may stop early, as `head` does
+  // The short line comes last: some callers keep only the end of a long output.
+  if (state) process.stdout.write(`${JSON.stringify(state)}\n`, () => console.error(`orca-cofre: ${state.state}, exit ${state.exit ?? '-'}: ${state.status}`))
   else console.error(args.length === 1 ? 'orca-cofre: no request has this code; a result is kept for 7 days' : USAGE)
   return state ? 0 : EXIT.usage
 }

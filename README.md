@@ -54,15 +54,18 @@ k7m2x9qd
 orca-cofre: asked for NPM_TOKEN; the answer will come to this conversation as a message
 $ orca-cofre result k7m2x9qd
 {"code":"k7m2x9qd","name":"NPM_TOKEN","state":"done","exit":0,...}
+orca-cofre: done, exit 0: released; the command exited with 0
 ```
 
 - It works only inside an Orca agent conversation (`ORCA_AGENT_SESSION_ID`).
 - You have 24 hours to answer (`--timeout`). The command is stopped after 1 hour (`--run-timeout`).
+- The panel counts from when it first saw the request, so less time may be left than it shows.
 - The masked output stays on the agent's machine, in `~/.local/state/orca-cofre`. The next background
   request deletes results older than 7 days.
-- If that machine restarts, or the request's terminal is killed (`kill -9`, out of memory), no message is
-  sent and `orca-cofre result` says `lost`. After a kill, a command you had already released can keep
-  running, past the limit too.
+- If that machine or Orca restarts, or Orca is closed when the request ends, no message may arrive;
+  `orca-cofre result CODE` still tells how it ended. It says `lost` if the machine restarted or the
+  request's terminal was killed (`kill -9`, out of memory). After a kill, a command you had already
+  released can keep running, past the limit too.
 
 ## What it protects
 
