@@ -135,7 +135,8 @@ test('expired: one message that says not to ask again alone', async () => {
   assert.ok(!existsSync(join(root, 'expired')))
 })
 test('run timeout: one message, and the command is stopped', async () => {
-  const run = await ask(['--run-timeout', '2'], ['sh', '-c', 'echo "pid $$"; sleep 60'])
+  // The dot: a pid at the very end could look like the start of the value in hex, and be hidden.
+  const run = await ask(['--run-timeout', '2'], ['sh', '-c', 'echo "pid $$ ."; sleep 60'])
   run.release()
   const { args, body } = await run.message()
   assert.ok(args.includes('Cofre: TOKEN done'))
