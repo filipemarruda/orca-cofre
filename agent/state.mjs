@@ -30,7 +30,7 @@ function running({ pid }, code) {
   if (!alive(pid)) return false
   try {
     return execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(`/orca-cofre/${code}`)
-  } catch { return false }
+  } catch { return alive(pid) } // no `ps`, or one without these options: the pid is all there is
 }
 
 const root = () => join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'orca-cofre')

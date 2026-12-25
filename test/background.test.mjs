@@ -221,6 +221,15 @@ test('a live terminal is still waiting after the clock was changed, in any langu
   run.type('\x03')
   await run.message()
 })
+test('a live terminal is still waiting when ps cannot answer', async () => {
+  const run = await ask([], ['true'])
+  const bin = mkdtempSync(join(root, 'bin-'))
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\nexit 1\n') // as BusyBox does with these options
+  chmodSync(join(bin, 'ps'), 0o755)
+  assert.equal((await run.result({ PATH: `${bin}:${process.env.PATH}` })).state, 'waiting')
+  run.type('\x03')
+  await run.message()
+})
 test('a killed terminal gives lost, also when its pid was reused', async () => {
   const run = await ask([], ['sleep', '60'])
   const terminal = run.terminal()
