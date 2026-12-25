@@ -60,7 +60,9 @@ $ orca-cofre result k7m2x9qd
 - You have 24 hours to answer (`--timeout`). The command is stopped after 1 hour (`--run-timeout`).
 - The masked output stays on the agent's machine, in `~/.local/state/orca-cofre`. The next background
   request deletes results older than 7 days.
-- If that machine restarts, open requests are lost and no message is sent. `orca-cofre result` says `lost`.
+- If that machine restarts, or the request's terminal is killed (`kill -9`, out of memory), no message is
+  sent and `orca-cofre result` says `lost`. After a kill, a command you had already released can keep
+  running, past the limit too.
 
 ## What it protects
 

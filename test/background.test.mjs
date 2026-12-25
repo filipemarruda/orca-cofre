@@ -35,26 +35,27 @@ function cofre(args, env) {
 }
 
 function fakeOrca({ sendFails = false } = {}) {
-  const home = mkdtempSync(join(root, 'run-'))
+  const home = mkdtempSync(join(root, 'josé-'))
   const orca = join(home, 'orca')
   writeFileSync(orca, `#!${process.execPath}
 const fs = require('node:fs'); const args = process.argv.slice(2)
 const file = args[args.indexOf('--body-file') + 1]
 const call = { args, ...(args[1] === 'send' && { body: fs.readFileSync(file, 'utf8') }) }
 fs.appendFileSync(${JSON.stringify(join(home, 'calls'))}, JSON.stringify(call) + '\\n')
-console.log(JSON.stringify(args[1] === 'send' && ${sendFails} ? { ok: false, error: { message: 'no such session' } } : { ok: true, result: {} }))`)
+console.log(JSON.stringify(args[1] === 'send' && ${sendFails} ? { ok: false, error: { message: 'no such session\\n' + call.body } } : { ok: true, result: {} }))`)
   chmodSync(orca, 0o755)
   const calls = (verb) => (existsSync(join(home, 'calls')) ? readFileSync(join(home, 'calls'), 'utf8') : '')
     .split('\n').slice(0, -1).map((line) => JSON.parse(line)).filter(({ args }) => args[1] === verb)
   return { home, calls, env: { ORCA_CLI_COMMAND: orca, XDG_STATE_HOME: join(home, 'state'), ORCA_AGENT_SESSION_ID: 'session-1' } }
 }
 
-async function ask(options, command, fake = fakeOrca()) {
+/** `terminalEnv`: more variables for the terminal only. */
+async function ask(options, command, fake = fakeOrca(), terminalEnv = {}) {
   const { home, calls, env } = fake
   const requester = cofre(['request', 'TOKEN', '--why', 'test', '--background', ...options, '--', ...command], env)
   const [{ args }] = await until(() => calls('create').length && calls('create'), 'the terminal')
   const pty = spawn('python3', [fileURLToPath(new URL('terminal.py', import.meta.url)), args[args.indexOf('--command') + 1]],
-    { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ORCA_TERMINAL_HANDLE: 't' } })
+    { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ORCA_TERMINAL_HANDLE: 't', ...terminalEnv } })
   ptys.push(pty)
   let screen = ''
   pty.stdout.setEncoding('utf8').on('data', (text) => { screen += text })
@@ -67,7 +68,7 @@ async function ask(options, command, fake = fakeOrca()) {
     closeTerminal: () => pty.kill('SIGKILL'),
     release: () => pty.stdin.write(`${seal(VALUE, found)}\r`),
     terminal: () => JSON.parse(readFileSync(join(dir, 'terminal.json'), 'utf8')),
-    result: async () => JSON.parse((await cofre(['result', code], env)).stdout),
+    result: async (more) => JSON.parse((await cofre(['result', code], { ...env, ...more })).stdout),
     /** The only message sent by the time the terminal closes itself. */
     message: async () => {
       await until(() => calls('close').length, 'the terminal to close itself', 20)
@@ -82,11 +83,11 @@ test('background prints the code and returns before the answer', async () => {
   assert.match(run.asked.stdout, /^[abcdefghjkmnpqrstuvwxyz23456789]{8}\n$/)
   assert.equal(run.found.request.seconds, 86_400)
   assert.deepEqual(await run.result(), { code: run.code, name: 'TOKEN', state: 'waiting', exit: null, status: 'waiting for an answer', stdout: '', stderr: '' })
-  const { pid, id, until: deadline, started, ...others } = run.terminal()
+  const { pid, id, until: deadline, ...others } = run.terminal()
   assert.deepEqual(others, {})
   assert.equal(id, requestId(run.found.payload))
   assert.ok(Math.abs(deadline - Date.now() - DAY) < 60_000)
-  assert.ok(pid > 0 && started)
+  assert.ok(pid > 0)
   assert.equal(statSync(run.dir).mode & 0o777, 0o700)
   for (const file of readdirSync(run.dir)) assert.equal(statSync(join(run.dir, file)).mode & 0o777, 0o600, file)
   run.type('\x03')
@@ -143,6 +144,27 @@ test('run timeout: one message, and the command is stopped', async () => {
   assert.equal(exit, 123)
   assert.throws(() => process.kill(Number(stdout.split(' ')[1]), 0), { code: 'ESRCH' })
 })
+/** Moves the clock of a terminal without its timers noticing, as when the machine sleeps. */
+function sleeper() {
+  const folder = mkdtempSync(join(root, 'clock-'))
+  writeFileSync(join(folder, 'clock.cjs'), `const { existsSync } = require('node:fs'); const now = Date.now
+Date.now = () => now() + (existsSync(${JSON.stringify(join(folder, 'slept'))}) ? ${2 * DAY} : 0)`)
+  return { env: { NODE_OPTIONS: `--require ${join(folder, 'clock.cjs')}` }, sleep: () => writeFileSync(join(folder, 'slept'), '') }
+}
+test('a request expires on time although the machine slept', async () => {
+  const { env, sleep } = sleeper()
+  const run = await ask([], ['true'], fakeOrca(), env)
+  sleep()
+  assert.match((await run.message()).body, /State: expired\nExit code: 124\n/)
+})
+test('a command is stopped on time although the machine slept', async () => {
+  const { env, sleep } = sleeper()
+  const run = await ask([], ['sleep', '60'], fakeOrca(), env)
+  run.release()
+  await until(() => run.terminal().child, 'the command')
+  sleep()
+  assert.match((await run.message()).body, /Exit code: 123\nStatus: stopped after 3600 seconds;/)
+})
 test('Ctrl+C after release: one message that does not say declined', async () => {
   const run = await ask([], ['sh', '-c', 'echo started; sleep 60'])
   run.release()
@@ -177,6 +199,27 @@ test('a message that fails three times delays neither the end nor the result', {
   assert.equal(run.calls('send').length, 3)
   const { state, stdout } = await run.result()
   assert.deepEqual([state, stdout], ['done', 'ran\n'])
+  // Without what Orca quoted after it, which has the output.
+  assert.deepEqual(JSON.parse(readFileSync(join(run.dir, 'message-error.json'), 'utf8')), { error: 'no such session' })
+})
+test('a message that cannot be written does not stop the ending', { timeout: 60_000 }, async () => {
+  const run = await ask([], ['true'])
+  mkdirSync(join(run.dir, 'message.txt'))
+  run.type('\x03')
+  await until(() => run.calls('close').length, 'the terminal to close itself', 30)
+  assert.equal(run.calls('send').length, 0)
+  assert.equal((await run.result()).state, 'declined')
+  assert.match(JSON.parse(readFileSync(join(run.dir, 'message-error.json'), 'utf8')).error, /^EISDIR/)
+})
+test('a live terminal is still waiting after the clock was changed, in any language', async () => {
+  const run = await ask([], ['true'])
+  const bin = mkdtempSync(join(root, 'bin-'))
+  // A changed clock moves the start time that `ps` works out. In the C locale it shows no accents.
+  writeFileSync(join(bin, 'ps'), `#!/bin/sh\ncase "$*" in *lstart*) echo "another time";; *) PATH="\${PATH#*:}" exec ps "$@";; esac\n`)
+  chmodSync(join(bin, 'ps'), 0o755)
+  assert.equal((await run.result({ PATH: `${bin}:${process.env.PATH}`, LC_ALL: 'C' })).state, 'waiting')
+  run.type('\x03')
+  await run.message()
 })
 test('a killed terminal gives lost, also when its pid was reused', async () => {
   const run = await ask([], ['sleep', '60'])
@@ -217,8 +260,16 @@ test('a terminal that does not open leaves nothing behind', async () => {
   assert.deepEqual([code, stdout], [125, ''])
   assert.deepEqual(readdirSync(join(home, 'state', 'orca-cofre')), [])
 })
+test('a state folder that cannot be written is one clear line', async () => {
+  const { home, calls, env } = fakeOrca()
+  writeFileSync(join(home, 'state'), '') // a file where the folder should go: stops root too
+  const { code, stdout, stderr } = await cofre(['request', 'TOKEN', '--background', '--why', 'x', '--', 'true'], env)
+  assert.deepEqual([code, stdout], [125, ''])
+  assert.match(stderr, /^orca-cofre: cannot write in the state folder: .*; nothing was asked\n$/)
+  assert.deepEqual(calls('create'), [])
+})
 test('prune removes only requests that ended more than 7 days ago', async () => {
-  const { createState, prune, startOf } = await import('../agent/state.mjs')
+  const { createState, prune } = await import('../agent/state.mjs')
   const before = process.env.XDG_STATE_HOME
   process.env.XDG_STATE_HOME = mkdtempSync(join(root, 'prune-'))
   const now = Date.now()
@@ -228,16 +279,21 @@ test('prune removes only requests that ended more than 7 days ago', async () => 
     utimesSync(dir, new Date(now - days * DAY), new Date(now - days * DAY))
     return dir
   }
+  let live
   try {
-    const dead = { pid: 1, started: 'another time' }
+    const dead = { pid: 1 }
     const gone = [old(8, { 'terminal.json': dead, 'result.json': {} }), old(9, { 'terminal.json': { ...dead, until: now - 8 * DAY } }), old(8, {})]
     const kept = [old(6, { 'terminal.json': dead, 'result.json': {} }), old(8, { 'terminal.json': { ...dead, until: now - 6 * DAY } }),
-      old(8, { 'terminal.json': { pid: process.pid, started: startOf(process.pid) } }), join(process.env.XDG_STATE_HOME, 'orca-cofre', 'other')]
+      old(8, {}), join(process.env.XDG_STATE_HOME, 'orca-cofre', 'other')]
+    live = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)', kept[2]])
+    writeFileSync(join(kept[2], 'terminal.json'), JSON.stringify({ pid: live.pid }))
+    utimesSync(kept[2], 0, 0)
     mkdirSync(kept.at(-1))
     utimesSync(kept.at(-1), 0, 0)
     prune(now)
     assert.deepEqual([...gone, ...kept].map((dir) => existsSync(dir)), [false, false, false, true, true, true, true])
   } finally {
+    live?.kill()
     if (before === undefined) delete process.env.XDG_STATE_HOME
     else process.env.XDG_STATE_HOME = before
   }

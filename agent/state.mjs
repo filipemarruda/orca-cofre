@@ -22,13 +22,16 @@ export function readJson(dir, name) {
 export function alive(pid) {
   try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' }
 }
-/** When a process started: tells it from a later one with the same pid. The fixed zone and language make two answers comparable. */
-export function startOf(pid) {
+/**
+ * Whether the terminal of request `code` still runs, and not a later process with its pid. Its arguments
+ * have the request's folder; only the end is compared, as `ps` may not show accents in the rest.
+ */
+function running({ pid }, code) {
+  if (!alive(pid)) return false
   try {
-    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-  } catch { return '' }
+    return execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(`/orca-cofre/${code}`)
+  } catch { return false }
 }
-const running = ({ pid, started }) => alive(pid) && startOf(pid) === started
 
 const root = () => join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'orca-cofre')
 
@@ -47,7 +50,7 @@ export function readState(code) {
   const job = readJson(dir, 'job.json')
   let terminal = readJson(dir, 'terminal.json')
   if (!job || !terminal) return null // a code is given out only once its terminal waits
-  const lives = running(terminal)
+  const lives = running(terminal, code)
   if (!lives) terminal = readJson(dir, 'terminal.json') // read again now that it cannot change
   const result = readJson(dir, 'result.json') // after the check above: a last result is not missed
   const answer = (state, exit, status) => ({ code, name: job.name, state, exit, status, stdout: result?.stdout ?? '', stderr: result?.stderr ?? '' })
@@ -64,7 +67,7 @@ export function prune(now) {
   for (const code of readdirSync(root()).filter((name) => CODE.test(name))) {
     const dir = join(root(), code)
     const terminal = readJson(dir, 'terminal.json')
-    if (terminal && running(terminal)) continue
+    if (terminal && running(terminal, code)) continue
     // A killed terminal did not say when it ended: as late as it could have waited, to be safe.
     const waitedUntil = existsSync(join(dir, 'result.json')) ? 0 : terminal?.until ?? 0
     try {

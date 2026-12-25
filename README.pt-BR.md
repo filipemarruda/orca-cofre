@@ -61,8 +61,9 @@ $ orca-cofre result k7m2x9qd
 - Você tem 24 horas para responder (`--timeout`). O comando é encerrado depois de 1 hora (`--run-timeout`).
 - A saída mascarada fica na máquina do agente, em `~/.local/state/orca-cofre`. O próximo pedido em
   segundo plano apaga os resultados com mais de 7 dias.
-- Se essa máquina reiniciar, os pedidos abertos se perdem e nenhuma mensagem é enviada.
-  `orca-cofre result` responde `lost`.
+- Se essa máquina reiniciar, ou se o terminal do pedido for morto (`kill -9`, falta de memória), nenhuma
+  mensagem é enviada e `orca-cofre result` responde `lost`. Se ele foi morto, um comando que você já
+  tinha liberado pode continuar rodando, até além do limite.
 
 ## O que ele protege
 

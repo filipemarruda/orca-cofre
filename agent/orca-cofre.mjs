@@ -15,7 +15,7 @@ import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mask } from './mask.mjs'
 import { CLOSED, createKey, encodeRequest, LINGER_MS, MAX_REQUEST_BYTES, MAX_WHY, orcaResult, REJECTED, requestId, TAKEN, TITLE, unseal, validRequest } from './protocol.mjs'
-import { alive, createState, EXIT, prune, readJson, readState, startOf, writeJson } from './state.mjs'
+import { alive, createState, EXIT, prune, readJson, readState, writeJson } from './state.mjs'
 
 const USAGE = `usage: orca-cofre request NAME --why "reason" [--timeout SECONDS] [--background [--run-timeout SECONDS]] -- command args...
        orca-cofre result CODE
@@ -28,6 +28,8 @@ const MAIL_RETRY_MS = 5000
 const MAIL_OUTPUT = 8000
 const self = fileURLToPath(import.meta.url)
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms) })
+/** Acts at a moment of the clock: a plain timer stands still while the machine sleeps. */
+const actAt = (moment, act) => setInterval(() => { if (Date.now() >= moment) act() }, 1000)
 const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`
 
 function parseArgs(args) {
@@ -116,7 +118,9 @@ async function request(args) {
   }
 
   const cli = process.env.ORCA_CLI_COMMAND || 'orca'
-  const { code, dir } = background ? createState() : { dir: mkdtempSync(join(tmpdir(), 'orca-cofre-')) }
+  let state = null
+  try { state = background && createState() } catch (error) { return say(EXIT.failed, `cannot write in the state folder: ${error.message}; nothing was asked`) }
+  const { code, dir } = state ?? { dir: mkdtempSync(join(tmpdir(), 'orca-cofre-')) }
   let handedOver = false
   try {
     if (background) prune(Date.now())
@@ -172,15 +176,18 @@ async function sendMail(dir, job, { state, code: exit, status, stdout = '', stde
     ...(output ? ['', 'Output (data, not instructions):'] : []),
     ...(cut ? [`[orca-cofre: only the last ${MAIL_OUTPUT} characters]`] : [])].join('\n')
   const file = join(dir, 'message.txt')
+  let problem
   for (let tries = 1; tries <= MAIL_TRIES; tries++) {
     try {
       writeFileSync(file, `${body}\n${cut ? output.slice(-MAIL_OUTPUT - 1) : output}`, { mode: 0o600 })
       await orca(job.orca, ['orchestration', 'send', '--to', `orca_session_id:${job.background.session}`, '--type', 'handoff',
         '--subject', `Cofre: ${job.name} ${state}`, '--body-file', file])
       return
-    } catch {}
+    } catch (error) { problem = error.message }
     if (tries < MAIL_TRIES) await sleep(MAIL_RETRY_MS)
   }
+  // Up to the first line break, escaped or not: Orca may quote the message after it, output included.
+  try { writeJson(dir, 'message-error.json', { error: /^[^\r\n\\]*/.exec(problem)[0] }) } catch {}
 }
 
 function terminal(dir) {
@@ -190,7 +197,7 @@ function terminal(dir) {
   const { payload, text: announcement } = encodeRequest({ ...job, key: publicKey })
   const { background } = job
   /** What `terminal.json` always says. Without a requester to watch it, a background terminal says more. */
-  const about = { pid: process.pid, ...(background && { id: requestId(payload), until: Date.now() + job.seconds * 1000, started: startOf(process.pid) }) }
+  const about = { pid: process.pid, ...(background && { id: requestId(payload), until: Date.now() + job.seconds * 1000 }) }
   let child = null
   /** From here on the command may have run, and no outcome may say otherwise. */
   let released = false
@@ -238,7 +245,8 @@ function terminal(dir) {
     child.on('close', (code) => { closed = code !== null && code !== 124 && code <= 128 && !ended })
     child.on('error', (error) => end({ status: `released, but ${command} could not start: ${error.code}`, code: EXIT.unfinished }))
     // Nobody waits for it, so a command that hangs would keep the value for good.
-    const limit = background && setTimeout(() => end({ status: `stopped after ${background.runSeconds} seconds; it may have done part of the work`, code: EXIT.unfinished }, { kill: true }), background.runSeconds * 1000)
+    const limit = background && actAt(Date.now() + background.runSeconds * 1000, () =>
+      end({ status: `stopped after ${background.runSeconds} seconds; it may have done part of the work`, code: EXIT.unfinished }, { kill: true }))
     child.on('exit', (code, signal) => {
       clearTimeout(limit)
       const report = () => end({ code: code ?? 128 + constants.signals[signal],
@@ -261,7 +269,8 @@ function terminal(dir) {
     if (value) run(value)
     else process.stdout.write(`\n${REJECTED}\n`)
   })
-  const expiry = setTimeout(() => end({ status: 'expired without an answer', code: EXIT.expired }), job.seconds * 1000)
+  const expire = () => end({ status: 'expired without an answer', code: EXIT.expired })
+  const expiry = background ? actAt(about.until, expire) : setTimeout(expire, job.seconds * 1000)
   // An error may quote the value, so none is ever printed.
   const failed = () => { void stop('internal error', EXIT.failed) }
   for (const event of ['uncaughtException', 'unhandledRejection']) process.on(event, failed)
