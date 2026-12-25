@@ -43,6 +43,25 @@ skills folder, or paste its text into your `AGENTS.md`.
 - Saving is offered only if your computer has a key store to protect it.
 - A request expires after 5 minutes, or the time the agent chose.
 
+### Background requests
+
+With `--background` the agent does not wait. It gets a code and can end its turn; when you answer, or
+the request expires, the result arrives in its conversation as a message.
+
+```console
+$ orca-cofre request NPM_TOKEN --why "publish 1.4.0" --background -- npm publish
+k7m2x9qd
+orca-cofre: asked for NPM_TOKEN; the answer will come to this conversation as a message
+$ orca-cofre result k7m2x9qd
+{"code":"k7m2x9qd","name":"NPM_TOKEN","state":"done","exit":0,...}
+```
+
+- It works only inside an Orca agent conversation (`ORCA_AGENT_SESSION_ID`).
+- You have 24 hours to answer (`--timeout`). The command is stopped after 1 hour (`--run-timeout`).
+- The masked output stays on the agent's machine, in `~/.local/state/orca-cofre`. The next background
+  request deletes results older than 7 days.
+- If that machine restarts, open requests are lost and no message is sent. `orca-cofre result` says `lost`.
+
 ## What it protects
 
 - The value stays out of the chat, the agent's context and the terminal history.
@@ -85,8 +104,8 @@ orca plugin check .
 CI runs only `npm test`: the `orca plugin` commands need an installed Orca. Run `orca plugin types .` once
 to get the types your editor needs.
 
-`agent/` runs next to the agent and shares `protocol.mjs` with the plugin. `src/bridge.ts` finds and
-answers requests through the Orca CLI, `src/worker.ts` holds the state and saved secrets, and
-`src/panel.tsx` is what you see.
+`agent/` runs next to the agent and shares `protocol.mjs` with the plugin; its `state.mjs` keeps the
+background requests. `src/bridge.ts` finds and answers requests through the Orca CLI, `src/worker.ts`
+holds the state and saved secrets, and `src/panel.tsx` is what you see.
 
 [MIT](LICENSE)

@@ -44,6 +44,26 @@ do agente, ou cole o texto no seu `AGENTS.md`.
 - Só dá para guardar se o computador tiver um cofre de chaves para proteger o valor.
 - O pedido expira em 5 minutos, ou no tempo que o agente escolheu.
 
+### Pedidos em segundo plano
+
+Com `--background` o agente não fica esperando. Ele recebe um código e pode encerrar a vez dele; quando
+você responde, ou o pedido expira, o resultado chega na conversa dele como mensagem.
+
+```console
+$ orca-cofre request NPM_TOKEN --why "publicar a 1.4.0" --background -- npm publish
+k7m2x9qd
+orca-cofre: asked for NPM_TOKEN; the answer will come to this conversation as a message
+$ orca-cofre result k7m2x9qd
+{"code":"k7m2x9qd","name":"NPM_TOKEN","state":"done","exit":0,...}
+```
+
+- Só funciona dentro de uma conversa de agente do Orca (`ORCA_AGENT_SESSION_ID`).
+- Você tem 24 horas para responder (`--timeout`). O comando é encerrado depois de 1 hora (`--run-timeout`).
+- A saída mascarada fica na máquina do agente, em `~/.local/state/orca-cofre`. O próximo pedido em
+  segundo plano apaga os resultados com mais de 7 dias.
+- Se essa máquina reiniciar, os pedidos abertos se perdem e nenhuma mensagem é enviada.
+  `orca-cofre result` responde `lost`.
+
 ## O que ele protege
 
 - O valor fica fora da conversa, do contexto do agente e do histórico do terminal.
