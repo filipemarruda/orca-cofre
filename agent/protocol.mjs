@@ -131,7 +131,7 @@ export function readAnswer({ fields }, text) {
     if (Buffer.byteLength(text) > MAX_VALUE_BYTES) return null
     const values = JSON.parse(text)
     // Half of a surrogate pair would reach the command as another character, which the mask does not look for.
-    const isValue = (value) => isText(value) && value.isWellFormed() && /^[^\r\n\0]+$/.test(value)
+    const isValue = (value) => isText(value) && !/\p{Cs}/u.test(value) && /^[^\r\n\0]+$/.test(value)
     if (Object.keys(values).length !== fields.length || !fields.every(({ name }) => Object.hasOwn(values, name) && isValue(values[name]))) return null
     return Object.fromEntries(fields.map(({ name }) => [name, values[name]]))
   } catch {
