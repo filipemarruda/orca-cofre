@@ -106,7 +106,8 @@ Veja [Develop](README.md#develop), em inglês.
 
 ## Vários campos em um pedido (prévia)
 
-Um pedido pode levar vários campos de uma conta, e uma resposta só preenche todos:
+Um pedido pode levar vários campos de uma conta, e uma única resposta preenche todos. Isto precisa da
+versão de prévia: `npm install -g github:filipemarruda/orca-cofre#v0.3.0-rc.1`
 
 ```bash
 orca-cofre request --app github.com --account trabalho --field username=GH_USER --field password=GH_PASS \
@@ -117,6 +118,8 @@ orca-cofre request --app github.com --account trabalho --field username=GH_USER 
   pedido tem de 1 a 8 campos. `--account` é opcional.
 - **`username` e `email` não são mascarados na saída**: o agente pode vê-los. Todos os outros são.
 - **O painel deste plugin não mostra esses pedidos.** Eles precisam de um programa seu que responda e que
-  fale a versão 2 do protocolo em [agent/protocol.mjs](agent/protocol.mjs).
+  fale a versão 2 do protocolo em [agent/protocol.mjs](agent/protocol.mjs). As mensagens do comando o chamam
+  de "your Cofre page". Ele deve remover os espaços em volta de cada valor, ou a resposta é recusada.
+- Todos os valores de uma resposta juntos podem ter até 8 KB.
 
 [MIT](LICENSE)

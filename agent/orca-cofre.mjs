@@ -22,7 +22,8 @@ import { alive, createState, EXIT, prune, readJson, readState, writeJson } from 
 const USAGE = `usage: orca-cofre request NAME --why "reason" [--timeout SECONDS] [--background [--run-timeout SECONDS]] -- command args...
        orca-cofre request --app APP [--account ACCOUNT] --field FIELD=NAME [--field ...] --why "reason" [the same options] -- command args...
        orca-cofre result CODE
-  NAME: capitals, digits and _    FIELD: small letters, digits and -    reason: up to ${MAX_WHY} characters    SECONDS: 1 to 86400`
+  NAME: capitals, digits and _    FIELD: small letters, digits and -    reason: up to ${MAX_WHY} characters    SECONDS: 1 to 86400
+  --field is a preview: the plugin's panel does not show these requests (see the README)`
 const OUTPUT_LIMIT = 1024 * 1024
 const START_MS = 30_000
 const LATE_START_MS = 5000

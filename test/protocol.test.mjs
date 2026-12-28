@@ -99,7 +99,7 @@ test('an answer has exactly the fields asked, each one line of text', () => {
   const { request } = makeFields()
   const good = { username: 'ana', password: 'p"á=\\x\'1' }
   assert.deepEqual(readAnswer(request, JSON.stringify(good)), good)
-  for (const bad of [{ username: 'ana' }, { ...good, token: 'x' }, {}, [], null, 'ana', ...['', 5, null, 'a\nb', 'a\rb', 'a\0b', 'a\ud800b'].map((password) => ({ ...good, password }))]) {
+  for (const bad of [{ username: 'ana' }, { ...good, token: 'x' }, {}, [], null, 'ana', ...['', ' ', ' a', 'a ', 5, null, 'a\nb', 'a\rb', 'a\0b', 'a\ud800b'].map((password) => ({ ...good, password }))]) {
     assert.equal(readAnswer(request, JSON.stringify(bad)), null, JSON.stringify(bad))
   }
   for (const text of [null, '', 'ana', '{"username":"ana","password":"b","__proto__":"x"}', '{"username":"ana","__proto__":{"password":"b"}}']) assert.equal(readAnswer(request, text), null, text)

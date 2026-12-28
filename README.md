@@ -115,7 +115,8 @@ holds the state and saved secrets, and `src/panel.tsx` is what you see.
 
 ## Several fields in one request (preview)
 
-A request can ask for several fields of one account, and one answer fills them all:
+A request can ask for several fields of one account, and one answer fills them all. This needs the preview
+version: `npm install -g github:filipemarruda/orca-cofre#v0.3.0-rc.1`
 
 ```bash
 orca-cofre request --app github.com --account work --field username=GH_USER --field password=GH_PASS \
@@ -126,6 +127,8 @@ orca-cofre request --app github.com --account work --field username=GH_USER --fi
   1 to 8 fields. `--account` is optional.
 - **`username` and `email` are not masked in the output**: the agent can see them. Every other field is.
 - **The panel of this plugin does not show these requests.** They need an answerer of your own that
-  speaks version 2 of the protocol in [agent/protocol.mjs](agent/protocol.mjs).
+  speaks version 2 of the protocol in [agent/protocol.mjs](agent/protocol.mjs). The messages of the command
+  call it "your Cofre page". It must remove the spaces around each value, or the answer is refused.
+- All the values of one answer together can have up to 8 KB.
 
 [MIT](LICENSE)
