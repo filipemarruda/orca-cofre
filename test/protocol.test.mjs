@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
+import { createPrivateKey } from 'node:crypto'
 import { test } from 'node:test'
-import { createKey, encodeRequest, findRequest, MAX_REQUEST_BYTES, seal, TAKEN, unseal } from '../agent/protocol.mjs'
+import { createKey, encodeRequest, findRequest, isVisible, labelOf, MAX_REQUEST_BYTES, MAX_VALUE_BYTES, readAnswer, seal, TAKEN, unseal, validRequest } from '../agent/protocol.mjs'
 
 const VALUE = 'FAKE-valué-1234567890'
 function make(changes = {}) {
   const { publicKey, privateKey } = createKey()
-  const request = { name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 60, key: publicKey, ...changes }
+  const request = { v: 1, name: 'NPM_TOKEN', why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 60, key: publicKey, ...changes }
+  return { privateKey, request, ...encodeRequest(request) }
+}
+/** A request of version 2, for several fields. */
+function makeFields(changes = {}) {
+  const { publicKey, privateKey } = createKey()
+  const request = { v: 2, use: 'command', app: 'github.com', account: 'work', fields: [{ name: 'username', env: ['USER_NAME'] }, { name: 'password', env: ['PASS', 'PASS_AGAIN'] }],
+    why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 60, key: publicKey, ...changes }
   return { privateKey, request, ...encodeRequest(request) }
 }
 const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'g'))
@@ -40,4 +48,58 @@ test('malformed announcements are ignored and an answered one is marked', () => 
   }
   assert.equal(findRequest(['nothing here']), null)
   assert.equal(findRequest([make().text.replaceAll('\n', ''), TAKEN]).taken, true)
+})
+test('version 1 is byte for byte what it was, and still opens answers made before version 2', () => {
+  // Made with v0.2.0 and a key used only here.
+  const key = '9wk2E86OGC5YJJLggYgCdlDQuLM1PWv3FSTOnwkFfSw'
+  const answer = 'COFRE1:DJbkLt2bprp8Im4Ydc3SycaQYZUhlnFOzzu0jIxDmzMcPr1Bf0lCfzECzwVIVBloAtz-Mnm--o3L4HoDFFiaRLsf9KIcEkw'
+  const privateKey = createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', d: 'IClTpgYLq_AJpNQn1FrXFe9Suj2KBH4PYdc-5OdseEk', x: key }, format: 'jwk' })
+  const { v, ...unversioned } = make({ key }).request
+  for (const request of [unversioned, { v, ...unversioned }]) {
+    const { payload } = encodeRequest(request)
+    assert.equal(Buffer.from(payload, 'base64url').toString(),
+      `{"v":1,"name":"NPM_TOKEN","why":"publish","argv":["npm","publish"],"cwd":"/w","path":"/bin","seconds":60,"key":"${key}"}`)
+    assert.equal(unseal(answer, privateKey, payload), 'FAKE-golden')
+    assert.equal(validRequest(request), true)
+  }
+})
+test('a request for fields is found as it was asked, and an answer sealed for it opens', () => {
+  for (const changes of [{}, { account: '' }, { app: 'x'.repeat(80), account: 'é'.repeat(120) }, { fields: 'abcdefgh'.split('').map((name) => ({ name, env: [name.toUpperCase()] })) }]) {
+    const asked = makeFields(changes)
+    const found = findRequest(asked.text.split('\n').flatMap((line) => wrap(line, 40)))
+    assert.deepEqual(found.request, asked.request)
+    assert.equal(unseal(seal(VALUE, found), asked.privateKey, asked.payload), VALUE)
+  }
+})
+test('malformed requests for fields are ignored', () => {
+  const field = (name, ...env) => ({ name, env })
+  const nine = 'abcdefghi'.split('').map((name) => field(name, name.toUpperCase()))
+  const bad = [
+    ...[undefined, [], nine, 'token', [null], [field('token')], [{ name: 'token' }], [{ name: 'token', env: 'A' }], [field('token', 'A'), field('token', 'B')],
+      [field('token', 'A', 'A')], [field('username', 'A'), field('password', 'A')], [field('token', 'lower')], [field('token', 1)],
+      ...['', 'Token', '1token', 'to_ken', '__proto__', 'x'.repeat(33), 5].map((name) => [field(name, 'A')])].map((fields) => ({ fields })),
+    ...[undefined, 5, '', ' ', ' github.com', 'github.com ', 'git\x1b[2Jhub', 'git\nhub', 'git\x85hub', 'x'.repeat(81)].map((app) => ({ app })),
+    ...[undefined, 5, 'work ', 'wo\x07rk', 'x'.repeat(121)].map((account) => ({ account })),
+    { use: 'site' }, { use: undefined }, { why: ' ' }, { argv: [] }, { seconds: 0 }, { key: 'AAAA' }
+  ]
+  for (const changes of bad) assert.equal(findRequest(makeFields(changes).text.split('\n')), null, JSON.stringify(changes))
+  assert.equal(validRequest({ ...makeFields().request, v: 3 }), false)
+})
+test('an answer has exactly the fields asked, each one line of text', () => {
+  const { request } = makeFields()
+  const good = { username: 'ana', password: 'p"á=\\x\'1' }
+  assert.deepEqual(readAnswer(request, JSON.stringify(good)), good)
+  for (const bad of [{ username: 'ana' }, { ...good, token: 'x' }, {}, [], null, 'ana', ...['', 5, null, 'a\nb', 'a\rb', 'a\0b'].map((password) => ({ ...good, password }))]) {
+    assert.equal(readAnswer(request, JSON.stringify(bad)), null, JSON.stringify(bad))
+  }
+  for (const text of [null, '', 'ana', '{"username":"ana","password":"b","__proto__":"x"}', '{"username":"ana","__proto__":{"password":"b"}}']) assert.equal(readAnswer(request, text), null, text)
+  assert.equal(readAnswer({ ...request, fields: [{ name: 'constructor', env: ['A'] }] }, '{}'), null)
+  const sized = (bytes) => JSON.stringify({ username: 'é', password: 'x'.repeat(bytes - 31) })
+  assert.equal(Buffer.byteLength(sized(MAX_VALUE_BYTES)), MAX_VALUE_BYTES)
+  assert.ok(readAnswer(request, sized(MAX_VALUE_BYTES)))
+  assert.equal(readAnswer(request, sized(MAX_VALUE_BYTES + 1)), null)
+})
+test('a request is called by its name, or by its app and account; only two fields are visible', () => {
+  assert.deepEqual([{ name: 'NPM_TOKEN' }, makeFields().request, makeFields({ account: '' }).request].map(labelOf), ['NPM_TOKEN', 'github.com (work)', 'github.com'])
+  assert.deepEqual(['username', 'email', 'password', 'token', 'code', 'user', 'USERNAME'].filter(isVisible), ['username', 'email'])
 })

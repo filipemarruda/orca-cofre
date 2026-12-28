@@ -61,6 +61,44 @@ test('released: the command gets the value, the caller gets masked output and th
   assert.deepEqual(leftovers(run.home), [])
   await until(() => existsSync(join(run.home, 'close')), 'the terminal to close itself')
 })
+test('several fields: each value arrives unchanged in its variable, and only what is secret is hidden', async () => {
+  const values = { username: 'ana', password: 'p"á=\\x\'1' }
+  const expected = join(mkdtempSync(join(root, 'expected-')), 'values.json')
+  writeFileSync(expected, JSON.stringify(values))
+  const run = await ask(['--app', ' github.com ', '--account', 'work', '--field', 'username=U', '--field', 'password=P', '--why', 'test', '--', process.execPath, '-e', `
+    const { U, P } = process.env
+    console.log(U); console.log(P); console.log(JSON.stringify({ U, P })); console.log(Buffer.from(P).toString('base64')); console.error(P)
+    const { username, password } = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(expected)}, 'utf8'))
+    process.exitCode = U === username && P === password ? 0 : 1`])
+  const { v, use, app, account, fields } = run.found.request
+  assert.deepEqual([v, use, app, account, fields], [2, 'command', 'github.com', 'work', [{ name: 'username', env: ['U'] }, { name: 'password', env: ['P'] }]])
+  run.type(`${seal(JSON.stringify(values), run.found)}\r`)
+  const { code, stdout, stderr } = await run.ended
+  assert.equal(code, 0)
+  assert.equal(stdout, 'ana\n[redacted:password]\n{"U":"ana","P":"[redacted:password]"}\n[redacted:password]\n')
+  assert.equal(stderr, `orca-cofre: asked for github.com (work); waiting for the answer on your Cofre page
+[redacted:password]
+orca-cofre: github.com (work): released; the command exited with 0
+`)
+  assert.doesNotMatch(run.screen(), /panel/)
+  assert.deepEqual(leftovers(run.home), [])
+})
+test('one field can fill several variables', async () => {
+  const run = await ask(['--app', 'github.com', '--field', 'token=A', '--field', 'token=B', '--why', 'test', '--', 'sh', '-c', 'echo "$A" "$B"; test -n "$A" && test "$A" = "$B"'])
+  assert.deepEqual([run.found.request.account, run.found.request.fields], ['', [{ name: 'token', env: ['A', 'B'] }]])
+  run.type(`${seal(JSON.stringify({ token: VALUE }), run.found)}\r`)
+  const { code, stdout } = await run.ended
+  assert.deepEqual([code, stdout], [0, '[redacted:token] [redacted:token]\n'])
+})
+test('an answer without one of the fields is rejected, and the next good one works', async () => {
+  const run = await ask(['--app', 'github.com', '--field', 'username=U', '--field', 'password=P', '--why', 'test', '--', 'sh', '-c', 'echo "$U"'])
+  run.type(`${seal(JSON.stringify({ username: 'ana' }), run.found)}\r`)
+  await until(() => findRequest(run.screen().split(/\r?\n/)).rejections === 1, 'the rejection')
+  assert.equal(findRequest(run.screen().split(/\r?\n/)).taken, false)
+  run.type(`${seal(JSON.stringify({ username: 'ana', password: VALUE }), run.found)}\r`)
+  const { code, stdout } = await run.ended
+  assert.deepEqual([code, stdout], [0, 'ana\n'])
+})
 test('declined and expired requests never run the command', async () => {
   const declined = await ask(['TOKEN', '--why', 'test', '--', 'touch', 'should-not-exist'])
   declined.type('\x03')
@@ -220,7 +258,12 @@ test('a request too long to show is refused before a terminal opens', async () =
   assert.equal(await new Promise((resolve) => child.on('close', resolve)), 2)
 })
 test('wrong use is refused before a terminal opens', async () => {
-  for (const args of [[], ['TOKEN', '--', 'env'], ['token', '--why', 'x', '--', 'env'], ['TOKEN', '--why', 'x'], ['TOKEN', '--why', 'x', '--timeout', 'soon', '--', 'env'], ['TOKEN', '--why', 'x', '--timeout', '9999999', '--', 'env'], ['TOKEN', '--why', 'x'.repeat(301), '--', 'env']]) {
+  for (const args of [[], ['TOKEN', '--', 'env'], ['token', '--why', 'x', '--', 'env'], ['TOKEN', '--why', 'x'], ['TOKEN', '--why', 'x', '--timeout', 'soon', '--', 'env'], ['TOKEN', '--why', 'x', '--timeout', '9999999', '--', 'env'], ['TOKEN', '--why', 'x'.repeat(301), '--', 'env'],
+    ['TOKEN', '--app', 'x', '--why', 'x', '--', 'env'], ['TOKEN', '--field', 'token=A', '--why', 'x', '--', 'env'], ['--', 'env'], ['--app', 'x', '--why', 'x', '--', 'env'],
+    ['--field', 'token=A', '--why', 'x', '--', 'env'], ['--app', 'x', '--field', 'token=A', '--', 'env'],
+    ...['token', '=A', 'token=', 'token=a', 'token=A=B', 'Token=A'].map((field) => ['--app', 'x', '--field', field, '--why', 'x', '--', 'env']),
+    ['--app', 'x', '--field', 'username=A', '--field', 'password=A', '--why', 'x', '--', 'env'],
+    ['--app', 'x', ...'ABCDEFGHI'.split('').flatMap((name) => ['--field', `${name.toLowerCase()}=${name}`]), '--why', 'x', '--', 'env']]) {
     const child = spawn(process.execPath, [script, 'request', ...args], { env: { ...process.env, ORCA_CLI_COMMAND: '/nonexistent' } })
     assert.equal(await new Promise((resolve) => child.on('close', resolve)), 2, args.join(' '))
   }

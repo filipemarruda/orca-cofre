@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { labelOf } from './protocol.mjs'
 
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
 const CODE = new RegExp(`^[${ALPHABET}]{8}$`)
@@ -53,7 +54,7 @@ export function readState(code) {
   const lives = running(terminal, code)
   if (!lives) terminal = readJson(dir, 'terminal.json') // read again now that it cannot change
   const result = readJson(dir, 'result.json') // after the check above: a last result is not missed
-  const answer = (state, exit, status) => ({ code, name: job.name, state, exit, status, stdout: result?.stdout ?? '', stderr: result?.stderr ?? '' })
+  const answer = (state, exit, status) => ({ code, name: labelOf(job), state, exit, status, stdout: result?.stdout ?? '', stderr: result?.stderr ?? '' })
   if (result) return answer(result.state, result.code, result.status)
   if (lives) return terminal.released ? answer('running', null, 'released; the command is running') : answer('waiting', null, 'waiting for an answer')
   return terminal.released

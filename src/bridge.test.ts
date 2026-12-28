@@ -10,6 +10,12 @@ function request(command = 'publish') {
   return { id: requestId(asked.payload), privateKey, ...asked, tail: asked.text.split('\n') }
 }
 type Fake = ReturnType<typeof request>
+/** A request of version 2, which this plugin cannot answer. */
+function fieldsRequest(): Fake {
+  const { publicKey, privateKey } = createKey()
+  const asked = encodeRequest({ v: 2, use: 'command', app: 'github.com', account: '', fields: [{ name: 'token', env: ['TOKEN'] }], why: 'publish', argv: ['npm'], cwd: '/w', path: '/bin', seconds: 300, key: publicKey })
+  return { id: requestId(asked.payload), privateKey, ...asked, tail: asked.text.split('\n') }
+}
 
 /** `terminals` by host name; a host listed in `down` fails every call, one in `mute` only reads. */
 function setup(terminals: Record<string, Record<string, Fake>>, extraHosts: object[] = []) {
@@ -51,6 +57,15 @@ test('finds requests on every host, once each, and drops the ones whose terminal
   await bridge.tick()
   assert.equal(names().length, 1)
   assert.ok(!state.calls.some(({ args }) => args.includes('zsh')), 'never reads other terminals')
+})
+test('a request for several fields is left to who can answer it', async () => {
+  const { state, bridge, names } = setup({ local: { a: fieldsRequest(), b: request() } })
+  await bridge.tick()
+  assert.deepEqual(names(), ['/b'])
+  state.terminals.local!.b = fieldsRequest()
+  await bridge.tick()
+  assert.deepEqual(names(), [])
+  assert.ok(!state.calls.some((call) => call.command === 'terminal send'))
 })
 test('a failed read keeps the request, marked out of contact, until it answers again', async () => {
   const { state, bridge } = setup({ lane: { a: request() } })

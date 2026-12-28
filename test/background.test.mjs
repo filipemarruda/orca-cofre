@@ -49,10 +49,10 @@ console.log(JSON.stringify(args[1] === 'send' && ${sendFails} ? { ok: false, err
   return { home, calls, env: { ORCA_CLI_COMMAND: orca, XDG_STATE_HOME: join(home, 'state'), ORCA_AGENT_SESSION_ID: 'session-1' } }
 }
 
-/** `terminalEnv`: more variables for the terminal only. */
-async function ask(options, command, fake = fakeOrca(), terminalEnv = {}) {
+/** `terminalEnv`: more variables for the terminal only. `what`: the arguments that say what is asked for. */
+async function ask(options, command, fake = fakeOrca(), terminalEnv = {}, what = ['TOKEN']) {
   const { home, calls, env } = fake
-  const requester = cofre(['request', 'TOKEN', '--why', 'test', '--background', ...options, '--', ...command], env)
+  const requester = cofre(['request', ...what, '--why', 'test', '--background', ...options, '--', ...command], env)
   const [{ args }] = await until(() => calls('create').length && calls('create'), 'the terminal')
   const pty = spawn('python3', [fileURLToPath(new URL('terminal.py', import.meta.url)), args[args.indexOf('--command') + 1]],
     { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ORCA_TERMINAL_HANDLE: 't', ...terminalEnv } })
@@ -115,6 +115,20 @@ out [redacted:TOKEN]
   const written = [run.screen(), JSON.stringify([...run.calls('create'), ...run.calls('send'), ...run.calls('close')]),
     ...readdirSync(run.dir).map((file) => readFileSync(join(run.dir, file), 'utf8'))].join('\n')
   for (const form of [VALUE, Buffer.from(VALUE).toString('base64')]) assert.ok(!written.includes(form))
+})
+test('a request for fields is called by its app and account', async () => {
+  const run = await ask([], ['sh', '-c', 'echo "$U $P"'], fakeOrca(), {}, ['--app', 'github.com', '--account', 'work', '--field', 'username=U', '--field', 'password=P'])
+  assert.equal(run.asked.stderr, 'orca-cofre: asked for github.com (work); the answer will come to this conversation as a message\n')
+  assert.equal((await run.result()).name, 'github.com (work)')
+  run.type(`${seal(JSON.stringify({ username: 'ana', password: VALUE }), run.found)}\r`)
+  const { args, body } = await run.message()
+  assert.ok(args.includes('Cofre: github.com (work) done'))
+  assert.ok(body.endsWith('\nana [redacted:password]\n'), body)
+  const { name, state, exit, stdout } = await run.result()
+  assert.deepEqual([name, state, exit, stdout], ['github.com (work)', 'done', 0, 'ana [redacted:password]\n'])
+  const written = [run.screen(), JSON.stringify([...run.calls('create'), ...run.calls('send'), ...run.calls('close')]),
+    ...readdirSync(run.dir).map((file) => readFileSync(join(run.dir, file), 'utf8'))].join('\n')
+  assert.ok(!written.includes(VALUE))
 })
 test('declined: one message, and nothing ran', async () => {
   const run = await ask([], ['touch', join(root, 'declined')])

@@ -1,5 +1,5 @@
 // Finds open requests on this machine and every paired host, and answers them, through the Orca CLI.
-import { findRequest, LINGER_MS, requestId, seal, TITLE, type Announcement } from '../agent/protocol.mjs'
+import { findRequest, LINGER_MS, requestId, seal, TITLE, type Announcement, type SecretRequest } from '../agent/protocol.mjs'
 import type { RunOrca } from './orca-cli'
 import type { Failure } from './protocol'
 
@@ -11,8 +11,12 @@ const CONFIRM_TRIES = LINGER_MS / CONFIRM_MS
 /** An expired request closes its own terminal; past this we stop waiting for that. */
 const GRACE_MS = 15_000
 
+/** The announcements this plugin answers. Version 2 asks for several fields, which the panel cannot do. */
+type SecretAnnouncement = Announcement & { request: SecretRequest }
+const asksForSecret = (seen: Announcement | null): seen is SecretAnnouncement => seen?.request.v === 1
+
 /** `id` covers all the request says, so a host reachable by two names shows it once. */
-export type OpenRequest = { id: string; host: Host; handle: string; seen: Announcement; until: number; reachable: boolean }
+export type OpenRequest = { id: string; host: Host; handle: string; seen: SecretAnnouncement; until: number; reachable: boolean }
 /** `key` is unique; the name is what the person sees, and two hosts may share it. */
 type Host = { key: string; name: string; selector: string[]; failures: number; nextAt: number; busy: boolean }
 type Options = { now?: () => number; wait?: number; onChange?: () => void; log?: (error: unknown) => void }
@@ -65,10 +69,11 @@ export function createBridge(run: RunOrca, { now = Date.now, wait = CONFIRM_MS, 
     for (const request of known) if (!handles.has(request.handle)) open.delete(request.id)
     await Promise.all([...handles].map(async (handle) => {
       const before = known.find((request) => request.handle === handle)
-      let seen: Announcement | null
+      let seen: SecretAnnouncement | null
       try {
         const terminal = await read(host, handle)
-        seen = terminal.status === 'running' ? findRequest(terminal.tail) : null
+        const found = terminal.status === 'running' ? findRequest(terminal.tail) : null
+        seen = asksForSecret(found) ? found : null
       } catch (error) {
         if (before?.reachable) log(error)
         if (before) before.reachable = false // still open as far as we know: keep it on screen

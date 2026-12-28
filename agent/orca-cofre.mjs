@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Runs a command with a secret the caller never sees.
+// Runs a command with secrets the caller never sees.
 //
 //   orca-cofre request NAME --why "reason" [--timeout SECONDS] -- command args...
 //   orca-cofre request NAME --why "reason" --background ... -- command args...
+//   orca-cofre request --app APP [--account ACCOUNT] --field FIELD=NAME ... --why "reason" ... -- command args...
 //   orca-cofre result CODE
 //
-// Opens an Orca terminal on this host that waits, echo off, for the Cofre plugin to answer. That
-// terminal decrypts the value, runs the command, hands back masked output and closes itself.
+// Opens an Orca terminal on this host that waits, echo off, for the Cofre plugin to answer, or for a
+// Cofre page when the request is for fields. That terminal decrypts the answer, runs the command,
+// hands back masked output and closes itself.
 // In the background nobody waits: that terminal writes to the conversation that asked when it ends.
 import { execFile, spawn } from 'node:child_process'
 import { accessSync, constants as access, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -14,12 +16,13 @@ import { constants, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mask } from './mask.mjs'
-import { CLOSED, createKey, encodeRequest, LINGER_MS, MAX_REQUEST_BYTES, MAX_WHY, orcaResult, REJECTED, requestId, TAKEN, TITLE, unseal, validRequest } from './protocol.mjs'
+import { CLOSED, createKey, encodeRequest, isVisible, labelOf, LINGER_MS, MAX_REQUEST_BYTES, MAX_WHY, orcaResult, readAnswer, REJECTED, requestId, TAKEN, TITLE, unseal, validRequest } from './protocol.mjs'
 import { alive, createState, EXIT, prune, readJson, readState, writeJson } from './state.mjs'
 
 const USAGE = `usage: orca-cofre request NAME --why "reason" [--timeout SECONDS] [--background [--run-timeout SECONDS]] -- command args...
+       orca-cofre request --app APP [--account ACCOUNT] --field FIELD=NAME [--field ...] --why "reason" [the same options] -- command args...
        orca-cofre result CODE
-  NAME: capitals, digits and _    reason: up to ${MAX_WHY} characters    SECONDS: 1 to 86400`
+  NAME: capitals, digits and _    FIELD: small letters, digits and -    reason: up to ${MAX_WHY} characters    SECONDS: 1 to 86400`
 const OUTPUT_LIMIT = 1024 * 1024
 const START_MS = 30_000
 const LATE_START_MS = 5000
@@ -30,12 +33,14 @@ const self = fileURLToPath(import.meta.url)
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms) })
 /** Acts at a moment of the clock: a plain timer stands still while the machine sleeps. */
 const actAt = (moment, act) => setInterval(() => { if (Date.now() >= moment) act() }, 1000)
+const whereToAnswer = (job) => (job.v === 2 ? 'on your Cofre page' : "in Orca's Cofre panel")
 const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`
 
 function parseArgs(args) {
   const split = args.indexOf('--')
   if (split < 0) return null
-  const [name, ...options] = args.slice(0, split)
+  const options = args.slice(0, split)
+  const asked = options[0]?.startsWith('--') ? { v: 2, use: 'command', app: '', account: '', fields: [] } : { name: options.shift() }
   let why = ''
   let background = false
   let seconds, runSeconds
@@ -47,10 +52,18 @@ function parseArgs(args) {
     if (option === '--why') why = value
     else if (option === '--timeout') seconds = Number(value)
     else if (option === '--run-timeout') runSeconds = Number(value)
-    else return null
+    else if (asked.v !== 2) return null
+    else if (option === '--app') asked.app = value.trim()
+    else if (option === '--account') asked.account = value.trim()
+    else if (option === '--field') {
+      const [, name, variable] = /^([^=]*)=(.*)$/s.exec(value) ?? []
+      const field = asked.fields.find((known) => known.name === name)
+      if (field) field.env.push(variable)
+      else asked.fields.push({ name, env: [variable] })
+    } else return null
   }
   if (runSeconds !== undefined && !background) return null
-  const job = { name, why, seconds: seconds ?? (background ? 86_400 : 300), argv: args.slice(split + 1), cwd: process.cwd(), path: process.env.PATH ?? '' }
+  const job = { ...asked, why, seconds: seconds ?? (background ? 86_400 : 300), argv: args.slice(split + 1), cwd: process.cwd(), path: process.env.PATH ?? '' }
   runSeconds ??= 3600
   // Both times have the same limits.
   return validRequest(job) && validRequest({ ...job, seconds: runSeconds }) ? { job, background: background ? { runSeconds } : null } : null
@@ -133,12 +146,12 @@ async function request(args) {
       handedOver = await waitForTerminal(dir, problem)
       if (!handedOver) return say(EXIT.failed, problem?.message ?? 'the terminal did not start')
       console.log(code)
-      return say(0, `asked for ${job.name}; the answer will come to this conversation as a message`)
+      return say(0, `asked for ${labelOf(job)}; the answer will come to this conversation as a message`)
     }
-    const result = await waitForResult(dir, problem, () => say(0, `asked for ${job.name}; waiting for the answer in Orca's Cofre panel`))
+    const result = await waitForResult(dir, problem, () => say(0, `asked for ${labelOf(job)}; waiting for the answer ${whereToAnswer(job)}`))
     process.stdout.write(result.stdout ?? '')
     process.stderr.write(result.stderr ?? '')
-    return say(result.code, `${job.name}: ${result.status}`)
+    return say(result.code, `${labelOf(job)}: ${result.status}`)
   } catch (error) {
     return say(EXIT.failed, error.message)
   } finally {
@@ -165,7 +178,7 @@ function collect(stream) {
     if (text.length > OUTPUT_LIMIT) { text = text.slice(0, OUTPUT_LIMIT); cut = true }
   })
   /** `ended`: the command closed the stream, so nothing is missing at its end. */
-  return (name, value, ended) => mask(name, value, text, { cut: cut || !ended }) + (cut ? '\n[orca-cofre: output cut at 1 MiB]\n' : '')
+  return (secrets, ended) => mask(secrets, text, { cut: cut || !ended }) + (cut ? '\n[orca-cofre: output cut at 1 MiB]\n' : '')
 }
 
 /** Tells the conversation that asked how its request ended. Never throws: `result` has the answer all the same. */
@@ -183,7 +196,7 @@ async function sendMail(dir, job, { state, code: exit, status, stdout = '', stde
     try {
       writeFileSync(file, `${body}\n${cut ? output.slice(-MAIL_OUTPUT - 1) : output}`, { mode: 0o600 })
       await orca(job.orca, ['orchestration', 'send', '--to', `orca_session_id:${job.background.session}`, '--type', 'handoff',
-        '--subject', `Cofre: ${job.name} ${state}`, '--body-file', file])
+        '--subject', `Cofre: ${labelOf(job)} ${state}`, '--body-file', file])
       return
     } catch (error) { problem = error.message }
     if (tries < MAIL_TRIES) await sleep(MAIL_RETRY_MS)
@@ -229,19 +242,28 @@ function terminal(dir) {
   const stop = (status, code) =>
     end(released ? { status: `released, but stopped before the command ended: ${status}`, code: EXIT.unfinished } : { status, code }, { kill: true })
 
-  function run(value) {
+  /** The value of each field, or null when this is not an answer to the request. */
+  function open(line) {
+    const text = unseal(line, privateKey, payload)
+    return job.v === 2 ? readAnswer(job, text) : text && { [job.name]: text }
+  }
+
+  function run(values) {
     clearTimeout(expiry)
     released = true
     writeJson(dir, 'terminal.json', { ...about, released })
     process.stdout.write(`\n${TAKEN}\n`)
     const [command, ...args] = job.argv
+    const fields = job.v === 2 ? job.fields : [{ name: job.name, env: [job.name] }]
+    const variables = Object.fromEntries(fields.flatMap(({ name, env }) => env.map((variable) => [variable, values[name]])))
     // Its own process group, so that stopping reaches everything the command started.
     child = spawn(command, args, { cwd: job.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PATH: job.path, [job.name]: value } })
+      env: { ...process.env, PATH: job.path, ...variables } })
     const stdout = collect(child.stdout)
     const stderr = collect(child.stderr)
     let closed = false
-    output = () => ({ stdout: stdout(job.name, value, closed), stderr: stderr(job.name, value, closed) })
+    const secrets = Object.entries(values).filter(([name]) => !isVisible(name))
+    output = () => ({ stdout: stdout(secrets, closed), stderr: stderr(secrets, closed) })
     // Stopped by a signal, the command may have left the value half printed. A wrapper reports that as
     // an exit code of its own: 124 from `timeout`, 128 and the signal from a shell.
     child.on('close', (code) => { closed = code !== null && code !== 124 && code <= 128 && !ended })
@@ -266,9 +288,9 @@ function terminal(dir) {
     input += chunk
     const newline = input.search(/[\r\n]/)
     if (newline < 0) return
-    const value = unseal(input.slice(0, newline), privateKey, payload)
+    const values = open(input.slice(0, newline))
     input = ''
-    if (value) run(value)
+    if (values) run(values)
     else process.stdout.write(`\n${REJECTED}\n`)
   })
   const expire = () => end({ status: 'expired without an answer', code: EXIT.expired })
@@ -284,7 +306,7 @@ function terminal(dir) {
   if (!background) setInterval(() => { if (!alive(job.requester)) abandoned() }, 1000)
 
   writeJson(dir, 'terminal.json', about)
-  console.log(`${announcement}\nAn agent asked for ${job.name}. Answer in Orca's Cofre panel, or press Ctrl+C to decline.`)
+  console.log(`${announcement}\nAn agent asked for ${labelOf(job)}. Answer ${whereToAnswer(job)}, or press Ctrl+C to decline.`)
 }
 
 async function killGroup(pid) {

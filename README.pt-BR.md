@@ -104,4 +104,19 @@ orca-cofre: done, exit 0: released; the command exited with 0
 
 Veja [Develop](README.md#develop), em inglês.
 
+## Vários campos em um pedido (prévia)
+
+Um pedido pode levar vários campos de uma conta, e uma resposta só preenche todos:
+
+```bash
+orca-cofre request --app github.com --account trabalho --field username=GH_USER --field password=GH_PASS \
+  --why "entrar para publicar" -- ./publish.sh
+```
+
+- `--field CAMPO=NOME` põe um campo em uma variável. Repita o campo para preencher mais variáveis. Um
+  pedido tem de 1 a 8 campos. `--account` é opcional.
+- **`username` e `email` não são mascarados na saída**: o agente pode vê-los. Todos os outros são.
+- **O painel deste plugin não mostra esses pedidos.** Eles precisam de um programa seu que responda e que
+  fale a versão 2 do protocolo em [agent/protocol.mjs](agent/protocol.mjs).
+
 [MIT](LICENSE)

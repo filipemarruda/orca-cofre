@@ -71,28 +71,35 @@ function* search(view, needle, { cut, edges = false }) {
   }
 }
 
-/** `cut`: the text was stopped before its end, so it may finish with the start of the value. */
-export function mask(name, value, output, { cut = false } = {}) {
+/**
+ * Hides each of `secrets`, pairs of a name and its value. `cut`: the text was stopped before its end,
+ * so it may finish with the start of a value.
+ */
+export function mask(secrets, output, { cut = false } = {}) {
   const text = original(output)
   const json = fromJson(text)
   const url = fromUrl(text)
   const form = fromForm(text)
-  const hex = Buffer.from(value).toString('hex')
-  const base64 = new Set(base64Forms(value))
-  const ranges = []
-  // Not `push(...found)`: each match would be an argument, and a call can only take so many.
-  const add = (found) => { for (const range of found) ranges.push(range) }
-  for (const view of new Set([text, json, fromJson(json), url, form, fromJson(url), fromJson(form)])) {
-    add(search(view, value, { cut }))
+  const views = [...new Set([text, json, fromJson(json), url, form, fromJson(url), fromJson(form)])].map((view) => {
     const line = unbroken(view)
-    const lower = { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) }
-    add(search(lower, hex, { cut }))
-    for (const part of base64) add(search(line, part, { cut, edges: true }))
+    return { view, line, lower: { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) } }
+  })
+  const ranges = []
+  for (const [name, value] of secrets) {
+    const hex = Buffer.from(value).toString('hex')
+    const base64 = new Set(base64Forms(value))
+    // Not `push(...found)`: each match would be an argument, and a call can only take so many.
+    const add = (found) => { for (const [from, to] of found) ranges.push([from, to, name]) }
+    for (const { view, line, lower } of views) {
+      add(search(view, value, { cut }))
+      add(search(lower, hex, { cut }))
+      for (const part of base64) add(search(line, part, { cut, edges: true }))
+    }
   }
 
   let out = ''
   let at = 0
-  for (const [from, to] of ranges.sort(([a], [b]) => a - b)) {
+  for (const [from, to, name] of ranges.sort(([a], [b]) => a - b)) {
     if (from >= at) out += `${output.slice(at, from)}[redacted:${name}]`
     at = Math.max(at, to)
   }

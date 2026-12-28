@@ -113,4 +113,19 @@ to get the types your editor needs.
 background requests. `src/bridge.ts` finds and answers requests through the Orca CLI, `src/worker.ts`
 holds the state and saved secrets, and `src/panel.tsx` is what you see.
 
+## Several fields in one request (preview)
+
+A request can ask for several fields of one account, and one answer fills them all:
+
+```bash
+orca-cofre request --app github.com --account work --field username=GH_USER --field password=GH_PASS \
+  --why "sign in to publish" -- ./publish.sh
+```
+
+- `--field FIELD=NAME` puts a field in a variable. Repeat a field to fill more variables. A request has
+  1 to 8 fields. `--account` is optional.
+- **`username` and `email` are not masked in the output**: the agent can see them. Every other field is.
+- **The panel of this plugin does not show these requests.** They need an answerer of your own that
+  speaks version 2 of the protocol in [agent/protocol.mjs](agent/protocol.mjs).
+
 [MIT](LICENSE)
