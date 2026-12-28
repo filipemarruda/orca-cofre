@@ -71,6 +71,16 @@ test('a request for fields is found as it was asked, and an answer sealed for it
     assert.equal(unseal(seal(VALUE, found), asked.privateKey, asked.payload), VALUE)
   }
 })
+test('version 2 stays as it is: a fixed request gives a fixed payload, and a fixed answer opens', () => {
+  // Made with v0.3.0-rc.1 and a key used only here. Pins the derivation too: seal and unseal would agree on any other.
+  const key = 'N94RP53U3rGJwpWnWp0Vn9G3eUqt4vgMqbl2_Dbl7U0'
+  const answer = 'COFRE1:CzIdo7G3aj7b2TU-iz2aaD-XSL0NzL5faJNNpun0ZE27Zv3f-a3w1zZRF-JwXSIxJrCd-kE0UdzNr_VLjs1YlZQ2zyYTc7D2LtE8EPAFwwFuavShtpayvVaKnYefGP6ZNLfKl_L77w'
+  const privateKey = createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', d: '2JI28nBUAWH0BcliUI7wqecPM6ACNqSvNam8SXrbl0M', x: key }, format: 'jwk' })
+  const { payload } = makeFields({ key })
+  assert.equal(Buffer.from(payload, 'base64url').toString(),
+    `{"v":2,"use":"command","app":"github.com","account":"work","fields":[{"name":"username","env":["USER_NAME"]},{"name":"password","env":["PASS","PASS_AGAIN"]}],"why":"publish","argv":["npm","publish"],"cwd":"/w","path":"/bin","seconds":60,"key":"${key}"}`)
+  assert.equal(unseal(answer, privateKey, payload), '{"username":"ana","password":"FAKE-golden"}')
+})
 test('malformed requests for fields are ignored', () => {
   const field = (name, ...env) => ({ name, env })
   const nine = 'abcdefghi'.split('').map((name) => field(name, name.toUpperCase()))
@@ -89,7 +99,7 @@ test('an answer has exactly the fields asked, each one line of text', () => {
   const { request } = makeFields()
   const good = { username: 'ana', password: 'p"á=\\x\'1' }
   assert.deepEqual(readAnswer(request, JSON.stringify(good)), good)
-  for (const bad of [{ username: 'ana' }, { ...good, token: 'x' }, {}, [], null, 'ana', ...['', 5, null, 'a\nb', 'a\rb', 'a\0b'].map((password) => ({ ...good, password }))]) {
+  for (const bad of [{ username: 'ana' }, { ...good, token: 'x' }, {}, [], null, 'ana', ...['', 5, null, 'a\nb', 'a\rb', 'a\0b', 'a\ud800b'].map((password) => ({ ...good, password }))]) {
     assert.equal(readAnswer(request, JSON.stringify(bad)), null, JSON.stringify(bad))
   }
   for (const text of [null, '', 'ana', '{"username":"ana","password":"b","__proto__":"x"}', '{"username":"ana","__proto__":{"password":"b"}}']) assert.equal(readAnswer(request, text), null, text)

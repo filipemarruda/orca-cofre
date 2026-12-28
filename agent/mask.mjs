@@ -80,17 +80,14 @@ export function mask(secrets, output, { cut = false } = {}) {
   const json = fromJson(text)
   const url = fromUrl(text)
   const form = fromForm(text)
-  const views = [...new Set([text, json, fromJson(json), url, form, fromJson(url), fromJson(form)])].map((view) => {
+  const needles = secrets.map(([name, value]) => ({ name, value, hex: Buffer.from(value).toString('hex'), base64: new Set(base64Forms(value)), ranges: [] }))
+  // Views outside, secrets inside: the copies made of a view can go before those of the next one are made.
+  for (const view of new Set([text, json, fromJson(json), url, form, fromJson(url), fromJson(form)])) {
     const line = unbroken(view)
-    return { view, line, lower: { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) } }
-  })
-  const ranges = []
-  for (const [name, value] of secrets) {
-    const hex = Buffer.from(value).toString('hex')
-    const base64 = new Set(base64Forms(value))
-    // Not `push(...found)`: each match would be an argument, and a call can only take so many.
-    const add = (found) => { for (const [from, to] of found) ranges.push([from, to, name]) }
-    for (const { view, line, lower } of views) {
+    const lower = { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) }
+    for (const { name, value, hex, base64, ranges } of needles) {
+      // Not `push(...found)`: each match would be an argument, and a call can only take so many.
+      const add = (found) => { for (const [from, to] of found) ranges.push([from, to, name]) }
       add(search(view, value, { cut }))
       add(search(lower, hex, { cut }))
       for (const part of base64) add(search(line, part, { cut, edges: true }))
@@ -99,7 +96,8 @@ export function mask(secrets, output, { cut = false } = {}) {
 
   let out = ''
   let at = 0
-  for (const [from, to, name] of ranges.sort(([a], [b]) => a - b)) {
+  // Of two that start together, the first of `secrets` gives the name.
+  for (const [from, to, name] of needles.flatMap(({ ranges }) => ranges).sort(([a], [b]) => a - b)) {
     if (from >= at) out += `${output.slice(at, from)}[redacted:${name}]`
     at = Math.max(at, to)
   }

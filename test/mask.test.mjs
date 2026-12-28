@@ -77,11 +77,18 @@ test('hides several values, each under its own name, and what overlaps as one', 
   assert.equal(mask(secrets, '<my FAKE-12345 word FAKE-t>'), '<[redacted:password]>')
   assert.equal(mask(secrets.toReversed(), 'FAKE-12345my FAKE-12345 word'), '[redacted:pin][redacted:password]')
   assert.equal(mask(secrets, `<${b64('my FAKE-12345 word')}>`), '<[redacted:password]>')
+  // Both start at the same character, and only the second is found without undoing an encoding.
+  assert.equal(mask([['first', 'FAKE "1'], ['second', 'FAKE']], '<FAKE \\"1>'), '<[redacted:first]>')
   assert.equal(mask([], 'nothing asked', { cut: true }), 'nothing asked')
 })
-test('output cut in the middle of any of several values leaks no part of it', () => {
-  const secrets = [['pin', 'FAKE-12345'], ['password', 'my FAKE-12345 word']]
-  for (const [name, value] of secrets) for (let kept = 1; kept <= value.length; kept++) {
-    assert.equal(mask(secrets, `<${value.slice(0, kept)}`, { cut: true }), `<[redacted:${name}]`, value.slice(0, kept))
+test('output cut in the middle of any of several values leaks no part of it, however it was written', () => {
+  const secrets = [['pin', 'FAKE-"12345é'], ['password', 'my FAKE-"12345é word']]
+  for (const [name, value] of secrets) {
+    const json = JSON.stringify(value).slice(1, -1)
+    for (const form of [value, json, json.replace('é', '\\u00e9'), b64(value).replace(/=+$/, ''), b64(value, 'base64url')]) {
+      for (let kept = 1; kept <= form.length; kept++) {
+        assert.equal(mask(secrets, `<${form.slice(0, kept)}`, { cut: true }), `<[redacted:${name}]`, form.slice(0, kept))
+      }
+    }
   }
 })
