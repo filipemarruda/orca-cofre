@@ -80,14 +80,15 @@ export function mask(secrets, output, { cut = false } = {}) {
   const json = fromJson(text)
   const url = fromUrl(text)
   const form = fromForm(text)
-  const needles = secrets.map(([name, value]) => ({ name, value, hex: Buffer.from(value).toString('hex'), base64: new Set(base64Forms(value)), ranges: [] }))
+  const needles = secrets.map(([, value], order) => ({ order, value, hex: Buffer.from(value).toString('hex'), base64: new Set(base64Forms(value)) }))
+  const ranges = []
   // Views outside, secrets inside: the copies made of a view can go before those of the next one are made.
   for (const view of new Set([text, json, fromJson(json), url, form, fromJson(url), fromJson(form)])) {
     const line = unbroken(view)
     const lower = { ...line, text: line.text.replace(/[A-F]/g, (char) => char.toLowerCase()) }
-    for (const { name, value, hex, base64, ranges } of needles) {
+    for (const { order, value, hex, base64 } of needles) {
       // Not `push(...found)`: each match would be an argument, and a call can only take so many.
-      const add = (found) => { for (const [from, to] of found) ranges.push([from, to, name]) }
+      const add = (found) => { for (const [from, to] of found) ranges.push([from, to, order]) }
       add(search(view, value, { cut }))
       add(search(lower, hex, { cut }))
       for (const part of base64) add(search(line, part, { cut, edges: true }))
@@ -97,8 +98,8 @@ export function mask(secrets, output, { cut = false } = {}) {
   let out = ''
   let at = 0
   // Of two that start together, the first of `secrets` gives the name.
-  for (const [from, to, name] of needles.flatMap(({ ranges }) => ranges).sort(([a], [b]) => a - b)) {
-    if (from >= at) out += `${output.slice(at, from)}[redacted:${name}]`
+  for (const [from, to, order] of ranges.sort((a, b) => a[0] - b[0] || a[2] - b[2])) {
+    if (from >= at) out += `${output.slice(at, from)}[redacted:${secrets[order][0]}]`
     at = Math.max(at, to)
   }
   return out + output.slice(at)
