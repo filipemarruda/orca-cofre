@@ -359,7 +359,8 @@ function terminal(dir) {
   const abandoned = () => { void stop('the terminal was closed', EXIT.failed) }
   for (const signal of ['SIGHUP', 'SIGTERM']) process.on(signal, abandoned)
   for (const event of ['error', 'end']) process.stdin.on(event, abandoned)
-  process.stdout.on('error', () => {})
+  // Both opened now: on macOS, Node 22 opens stderr by itself when the terminal closes, and that never returns.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {})
   if (!background) setInterval(() => { if (!alive(job.requester)) abandoned() }, 1000)
 
   writeJson(dir, 'terminal.json', about)
