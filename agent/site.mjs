@@ -80,7 +80,7 @@ export function siteTask({ job, release, taken, end }) {
         const { wrong, stopped } = await page.call(fill, job.origin, placesOf(job, values), job.submit, Date.now() + STEP_MS)
         if (wrong) return moved(wrong)
         watch = !stopped
-        if (stopped) done = 'filled only in part, as the page changed or did not take a value'
+        if (stopped) done = 'filled only in part, as the page changed or emptied a field, and may have sent it'
       } catch (error) {
         if (error.ran === false) return moved(error.message)
         sure = false
@@ -103,10 +103,10 @@ export function siteTask({ job, release, taken, end }) {
         }
       }
       if (halted) done += '; stopped before the end'
-      const last = await clearAll(page, secrets, selectors, watch ? CLEAR_MS : GONE_MS)
+      const last = await clearAll(page, secrets, watch ? CLEAR_MS : GONE_MS)
       if (last.closed) return { code: EXIT.unfinished, status: `${done}; then the tab or the browser closed` }
       if (!last.cleared) return { code: EXIT.unfinished, status: `${done}; ${hidden.length ? 'the secret fields could not be cleared, so the page may still have them' : 'then the page gave no answer'}` }
-      const cleared = `the secret fields ${done === 'filled' ? 'were still there and ' : ''}were cleared`
+      const cleared = done === 'filled' ? 'the secret fields are still there; what was typed in them was cleared' : 'what was typed in the secret fields was cleared'
       return { code: sure && !halted ? 1 : EXIT.unfinished, status: `${done}; ${hidden.length ? cleared : NO_SECRET}; the page is now at ${last.origin}` }
     } finally { page.close() }
   }
@@ -115,7 +115,7 @@ export function siteTask({ job, release, taken, end }) {
   async function pressWhenOn(page) {
     for (const until = Date.now() + BUTTON_MS; ; await sleep(200)) {
       // Without an answer it may have been pressed, and the page left: what shows next tells.
-      const button = await page.call(press, job.origin, job.submit).catch(({ ran }) => (ran === false ? 'missed' : 'pressed'))
+      const button = await page.call(press, job.origin, placesOf(job), job.submit).catch(({ ran }) => (ran === false ? 'missed' : 'pressed'))
       if (button === 'pressed' || halted || Date.now() > until) return button
     }
   }
@@ -131,9 +131,9 @@ export function siteTask({ job, release, taken, end }) {
     }
     return seen
   }
-  async function clearAll(page, secrets, selectors, limitMs) {
+  async function clearAll(page, secrets, limitMs) {
     for (const until = Date.now() + limitMs; ; await sleep(LOOK_MS)) {
-      const last = await page.call(clear, secrets, selectors).catch((error) => error)
+      const last = await page.call(clear, secrets).catch((error) => error)
       if (last.cleared || last.closed || Date.now() > until) return last
     }
   }

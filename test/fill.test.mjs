@@ -188,7 +188,7 @@ async function assertClean(browser, id) {
   const all = await contents(browser, id)
   for (const form of [PASSWORD, PASSWORD.replaceAll('"', '&quot;')]) assert.ok(!all.includes(form), 'the page still has the password')
 }
-const cleared = (origin = SHOP) => ({ state: 'done', exit: 1, status: `filled; the secret fields were still there and were cleared; the page is now at ${origin}` })
+const cleared = (origin = SHOP) => ({ state: 'done', exit: 1, status: `filled; the secret fields are still there; what was typed in them was cleared; the page is now at ${origin}` })
 
 // ---- Before anybody is asked
 
@@ -308,7 +308,7 @@ test('a site that refuses with the same form, empty, on a new page is not taken 
 test('a page that never finishes loading gives no verdict', async () => {
   const run = await ask(await openTab(page('/waits', { attributes: 'method=post action=/endless' })))
   await run.release()
-  assert.deepEqual(await run.end(), { state: 'done', exit: 123, status: `filled, but the page did not settle in time; the secret fields were cleared; the page is now at ${SHOP}` })
+  assert.deepEqual(await run.end(), { state: 'done', exit: 123, status: `filled, but the page did not settle in time; what was typed in the secret fields was cleared; the page is now at ${SHOP}` })
 })
 test('a site that enters without loading a page, and ignores values put by its own scripts', async () => {
   // What React does: a setter on the node remembers the value, and an `input` that changes nothing is ignored.
@@ -343,7 +343,7 @@ test('a button that turns on after the typing is pressed; one that stays off is 
   await Promise.all(runs.map((run) => run.release()))
   assert.equal((await runs[0].end()).exit, 0)
   assert.equal(posted('/in/late').length, 1)
-  assert.deepEqual(await runs[1].end(), { state: 'done', exit: 1, status: `filled, but the button stayed off; the secret fields were cleared; the page is now at ${SHOP}` })
+  assert.deepEqual(await runs[1].end(), { state: 'done', exit: 1, status: `filled, but the button stayed off; what was typed in the secret fields was cleared; the page is now at ${SHOP}` })
   await assertClean(shared, off)
 })
 test('a page that opens dialogs neither holds the end nor keeps the password', async () => {
@@ -414,6 +414,32 @@ test('a page too busy to be pressed at first is pressed once it answers', async 
   await run.release()
   assert.equal((await run.end()).exit, 0)
   assert.equal(posted('/in/busy').length, 1)
+})
+test('what comes after the login is not pressed, even with a button like the one asked for', async () => {
+  const other = '<button id=b onclick="window.pressed = true">Authorize</button>'
+  pages.set('/trust', other)
+  // The code sends itself, and turns the button off while it is checked.
+  const sends = (then) => `p.oninput = () => { if (!p.value) return; b.disabled = true; setTimeout(() => { ${then} }, 700) }`
+  const next = await openTab(page('/sends-itself', { script: sends("location.href = '/trust'") }))
+  const same = await openTab(page('/sends-itself-spa', { script: sends(`document.body.innerHTML = ${JSON.stringify(other)}`) }))
+  await Promise.all([next, same].map(async (tab) => {
+    const run = await ask(tab, { fields: ['--field', 'password=#p'] })
+    await run.release({ password: PASSWORD })
+    assert.deepEqual(await run.end(), { state: 'done', exit: 0, status: `filled, but the button was gone; the secret fields are gone; the page is now at ${SHOP}` })
+    assert.equal(await evaluate(shared, tab, 'document.body.innerText + window.pressed'), 'Authorizeundefined')
+  }))
+})
+test('what comes after the login keeps its own texts, even in a field like the one asked for', async () => {
+  const other = '<input id=p type=hidden value=theirs>'
+  pages.set('/settings', other)
+  const next = await openTab(page('/enters', { attributes: 'method=post action=/settings' }))
+  const same = await openTab(page('/enters-spa', { script: `f.onsubmit = (event) => { event.preventDefault(); document.body.innerHTML = ${JSON.stringify(other)} }` }))
+  await Promise.all([next, same].map(async (tab) => {
+    const run = await ask(tab)
+    await run.release()
+    assert.deepEqual(await run.end(), { state: 'done', exit: 0, status: `filled; the secret fields are gone; the page is now at ${SHOP}` })
+    assert.equal(await evaluate(shared, tab, 'document.querySelector("#p").value'), 'theirs')
+  }))
 })
 test('a request without a secret field says nothing about secret fields', async () => {
   const fields = ['--field', 'email=#e']
@@ -525,7 +551,9 @@ test('an answer that does not say whether the page was filled is not told as mov
   const port = await listen(http.createServer((_request, response) =>
     response.end(JSON.stringify([{ id: 'T', type: 'page', url: `${SHOP}/`, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/T` }]))))
   // A browser that answers the call that fills with nothing, and closes.
-  t.mock.property(globalThis, 'WebSocket', class extends EventTarget {
+  const { WebSocket: real } = globalThis
+  t.after(() => { globalThis.WebSocket = real })
+  globalThis.WebSocket = class extends EventTarget {
     static OPEN = 1
     readyState = 1
     constructor() { super(); setTimeout(() => this.dispatchEvent(new Event('open'))) }
@@ -536,7 +564,7 @@ test('an answer that does not say whether the page was filled is not told as mov
       setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id, result }) })))
     }
     close() {}
-  })
+  }
   let taken = false
   const ended = await new Promise((end) => {
     siteTask({ job: { cdp: `http://127.0.0.1:${port}`, tab: 'T', origin: SHOP, fields: [{ name: 'password', to: ['#p'] }], submit: '#b' }, release() {}, taken() { taken = true }, end }).start({ password: PASSWORD })

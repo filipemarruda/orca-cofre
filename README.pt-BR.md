@@ -136,7 +136,8 @@ orca-cofre fill --cdp http://127.0.0.1:9222 --app "Exemplo" --account ana@exampl
 ```
 
 - Precisa do Node 22 e de um navegador Chromium (Chrome, Chromium) na mesma máquina, com uma porta local de
-  controle: `--remote-debugging-port=9222`. Só `http://127.0.0.1:PORTA` é aceito.
+  controle: `--remote-debugging-port=9222 --user-data-dir=PASTA`, porque as versões recentes do Chrome ignoram a
+  porta sem uma pasta de perfil própria. Só `http://127.0.0.1:PORTA` é aceito.
 - A página precisa ser `https` e ficar aberta até você responder, por até 2 horas (`--timeout`). Se a aba
   fechar ou for para outro site, o pedido termina. Com mais de uma aba aberta, escolha uma com `--tab ID`.
 - Cada seletor deve achar exatamente um elemento. `password` só vai em campo de senha. Repita um campo para
@@ -150,7 +151,7 @@ orca-cofre fill --cdp http://127.0.0.1:9222 --app "Exemplo" --account ana@exampl
 | Código | Estado | Significado |
 |---|---|---|
 | 0 | `done` | Preencheu, e os campos secretos sumiram. Só com `username` ou `email` não há nenhum, e o `status` diz isso |
-| 1 | `done` | Preencheu, mas os campos secretos continuavam lá, ou o botão ficou desligado. Eles foram apagados |
+| 1 | `done` | Preencheu, mas os campos secretos continuavam lá, o botão não pôde ser apertado ou a página mudou no meio. O que foi digitado nos campos secretos foi apagado |
 | 2 | | Uso errado, ou a página não pode ser preenchida como pedido; ninguém foi consultado |
 | 123 | `done` ou `lost` | Pode ter preenchido, mas ninguém viu como terminou. Leia `status`: a página ainda pode ter a senha |
 | 124 | `expired` | Ninguém respondeu a tempo |

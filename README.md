@@ -145,7 +145,8 @@ orca-cofre fill --cdp http://127.0.0.1:9222 --app "Example" --account ana@exampl
 ```
 
 - It needs Node 22 and a Chromium browser (Chrome, Chromium) on the same machine with a local control port:
-  `--remote-debugging-port=9222`. Only `http://127.0.0.1:PORT` is accepted.
+  `--remote-debugging-port=9222 --user-data-dir=FOLDER`, as recent versions of Chrome ignore the port without a
+  profile folder of its own. Only `http://127.0.0.1:PORT` is accepted.
 - The page must be `https` and stay open until you answer, up to 2 hours (`--timeout`). If the tab closes or
   goes to another site, the request ends. With more than one tab open, choose one with `--tab ID`.
 - Each selector must match exactly one element. `password` goes only in a password field. Repeat a field to
@@ -159,7 +160,7 @@ orca-cofre fill --cdp http://127.0.0.1:9222 --app "Example" --account ana@exampl
 | Exit code | State | Meaning |
 |---|---|---|
 | 0 | `done` | Filled, and the secret fields are gone. With only `username` or `email` there are none, and `status` says so |
-| 1 | `done` | Filled, but the secret fields were still there, or the button stayed off. They were cleared |
+| 1 | `done` | Filled, but the secret fields were still there, the button could not be pressed, or the page changed halfway. What was typed in the secret fields was cleared |
 | 2 | | Wrong use, or the page cannot be filled as asked; nobody was asked |
 | 123 | `done` or `lost` | It may have been filled, but nobody saw how it ended. Read `status`: the page may still have the password |
 | 124 | `expired` | Nobody answered in time |

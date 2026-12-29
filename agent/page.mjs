@@ -41,16 +41,17 @@ function usePost(form, button) {
   if (button?.formMethod === 'get') button.formMethod = 'post'
 }
 /**
- * The fields with something secret. One that was asked for has it whatever its text is now, as the page may
- * have cut or masked it. A short value is also part of texts that have nothing to do with it. The attribute
- * counts too: some pages copy the value there, where the HTML shows it.
+ * The fields with something secret. One that was filled has it whatever its text is now, as the page may have
+ * cut or masked it. Only the elements that were filled, kept in `cofreFilled` in the world of this script: after
+ * the login, a field that only looks like one of them has something of the account's. A short value is also part of
+ * texts that have nothing to do with it. The attribute counts too: some pages copy the value there, where the
+ * HTML shows it.
  */
-function holders(secrets, selectors) {
+function holders(secrets) {
   const holds = (text) => secrets.some((secret) => (secret.length < 6 ? text === secret : text.includes(secret)))
-  const asked = (field) => field instanceof HTMLInputElement && selectors.some((selector) => field.matches(selector))
   return [...document.querySelectorAll('input, textarea')].filter((field) => {
     const texts = [field.value, field.defaultValue].filter(Boolean)
-    return texts.some(holds) || (texts.length > 0 && asked(field))
+    return texts.some(holds) || (texts.length > 0 && globalThis.cofreFilled?.includes(field))
   })
 }
 function empty(fields) {
@@ -63,10 +64,10 @@ function empty(fields) {
  * Going back may show the page just as it was left. What was sent is not touched: the page is only left once
  * the next one comes. The values are read then, so that none stays here in a page that is never left.
  */
-function emptyWhenLeft(selectors) {
+function emptyWhenLeft() {
   addEventListener('pagehide', () => {
-    const secrets = holders([], selectors).flatMap(({ value, defaultValue }) => [value, defaultValue]).filter(Boolean)
-    empty(holders(secrets, selectors))
+    const secrets = globalThis.cofreFilled.flatMap(({ value, defaultValue }) => [value, defaultValue]).filter(Boolean)
+    empty(holders(secrets))
   }, { once: true })
 }
 
@@ -88,22 +89,29 @@ export const fill = inPage(function fill(origin, places, submit, before) {
   const problem = wrongPage(places, submit)
   if (problem) return { wrong: problem }
   usePost(find(submit).form, find(submit))
-  emptyWhenLeft(places.filter(({ secret }) => secret).map(({ selector }) => selector))
+  globalThis.cofreFilled = []
+  emptyWhenLeft()
   for (const [i, place] of places.entries()) {
     // One at a time, as if typed. The page reacts to each, and may change the next field.
     if (i > 0 && (location.origin !== origin || wrong(place))) return { stopped: true }
     const field = find(place.selector)
     usePost(field.form)
+    if (place.secret) globalThis.cofreFilled.push(field)
     write(field, place.value)
     if (field.value === '') return { stopped: true }
   }
   return {}
 })
 
-/** Presses the button: `pressed`, `off` when it is disabled, or `gone`. */
-export const press = inPage(function press(origin, submit) {
+/**
+ * Presses the button: `pressed`, `off` when it is disabled, or `gone`. What comes after the login may have a button
+ * that the same selector finds, and nobody agreed to press that one: the page must be the one that was filled, and
+ * the fields still there.
+ */
+export const press = inPage(function press(origin, places, submit) {
   const button = find(submit)
-  if (location.origin !== origin || !(button instanceof HTMLElement)) return 'gone'
+  const isThere = ({ selector }) => { const field = find(selector); return typeof field !== 'string' && isShown(field) }
+  if (!globalThis.cofreFilled || location.origin !== origin || !(button instanceof HTMLElement) || !places.every(isThere)) return 'gone'
   if (button.matches(':disabled') || Element.prototype.getAttribute.call(button, 'aria-disabled') === 'true') return 'off'
   usePost(button.form, button)
   button.click()
@@ -113,11 +121,11 @@ export const press = inPage(function press(origin, submit) {
 /** Whether something secret is still in the page: a value, in any field, or one of the fields asked for it. */
 export const left = inPage(function left(secrets, selectors) {
   const shown = selectors.some((selector) => [...document.querySelectorAll(selector)].some((field) => field instanceof HTMLInputElement && isShown(field)))
-  return { origin: location.origin, loaded: document.readyState === 'complete', left: shown || holders(secrets, selectors).length > 0 }
+  return { origin: location.origin, loaded: document.readyState === 'complete', left: shown || holders(secrets).length > 0 }
 })
 
 /** Empties every field with something secret, and says whether none has any now. */
-export const clear = inPage(function clear(secrets, selectors) {
-  empty(holders(secrets, selectors))
-  return { origin: location.origin, cleared: holders(secrets, selectors).length === 0 }
+export const clear = inPage(function clear(secrets) {
+  empty(holders(secrets))
+  return { origin: location.origin, cleared: holders(secrets).length === 0 }
 })
