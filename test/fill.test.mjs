@@ -208,7 +208,7 @@ test('what cannot be filled is refused before a terminal opens', async () => {
   ]
   for (const [what, says] of cases) {
     const { code, stdout, stderr } = await cofre([...fillArgs(shared.address, what), '--background'], env)
-    assert.deepEqual([code, stdout], [2, ''], JSON.stringify(what))
+    assert.deepEqual([code, stdout], [2, ''], `${JSON.stringify(what)} ${stderr}`)
     assert.match(stderr, says)
     assert.match(stderr, /nothing was asked/)
   }

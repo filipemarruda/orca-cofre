@@ -5,6 +5,8 @@ import { clear, fill, left, look, press } from './page.mjs'
 import { isOrigin, isVisible } from './protocol.mjs'
 import { EXIT } from './state.mjs'
 
+/** Before anybody is asked: a browser that has just started may take long. */
+const FIND_MS = 10_000
 /** For the connection, and again for each call. Whoever answers waits 6 s for a verdict: these two take less. */
 const STEP_MS = 2200
 const BUTTON_MS = 3000
@@ -24,7 +26,7 @@ export async function findPage(job) {
   if (!isAddress(job.cdp)) return { code: EXIT.usage, text: '--cdp takes only http://127.0.0.1:PORT' }
   let page
   try {
-    const open = await tabs(job.cdp)
+    const open = await tabs(job.cdp, { limitMs: FIND_MS })
     const tab = job.tab === undefined && open.length === 1 ? open[0] : open.find(({ id }) => id === job.tab)
     if (!tab) {
       const list = open.map(({ id, origin, path }) => `  ${id}  ${origin}${path}\n`).join('')
@@ -32,7 +34,7 @@ export async function findPage(job) {
       return { code: EXIT.usage, text: `${why}:\n${list}choose one with --tab ID` }
     }
     job.tab = tab.id
-    page = await connect(job.cdp, tab.id)
+    page = await connect(job.cdp, tab.id, { limitMs: FIND_MS })
     const { origin, wrong } = await page.call(look, placesOf(job), job.submit)
     if (!isOrigin(origin)) return { code: EXIT.usage, text: `the page is at ${origin}, and only https pages are filled` }
     if (wrong) return { code: EXIT.usage, text: wrong }
