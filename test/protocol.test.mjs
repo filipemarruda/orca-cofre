@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createPrivateKey } from 'node:crypto'
 import { test } from 'node:test'
-import { createKey, encodeRequest, findRequest, isVisible, labelOf, MAX_REQUEST_BYTES, MAX_VALUE_BYTES, readAnswer, seal, TAKEN, unseal, validRequest } from '../agent/protocol.mjs'
+import { createKey, encodeRequest, findRequest, isOrigin, isVisible, labelOf, MAX_REQUEST_BYTES, MAX_VALUE_BYTES, MOVED, readAnswer, seal, TAKEN, unseal, validRequest } from '../agent/protocol.mjs'
 
 const VALUE = 'FAKE-valué-1234567890'
 function make(changes = {}) {
@@ -14,6 +14,13 @@ function makeFields(changes = {}) {
   const { publicKey, privateKey } = createKey()
   const request = { v: 2, use: 'command', app: 'github.com', account: 'work', fields: [{ name: 'username', env: ['USER_NAME'] }, { name: 'password', env: ['PASS', 'PASS_AGAIN'] }],
     why: 'publish', argv: ['npm', 'publish'], cwd: '/w', path: '/bin', seconds: 60, key: publicKey, ...changes }
+  return { privateKey, request, ...encodeRequest(request) }
+}
+/** A request to fill the page of a site. */
+function makeSite(changes = {}) {
+  const { publicKey, privateKey } = createKey()
+  const request = { v: 2, use: 'site', origin: 'https://login.example:8443', app: 'Example', account: 'work', fields: [{ name: 'email', to: ['#email'] }, { name: 'password', to: ['#pass', 'input[name="again"]'] }],
+    submit: '#enter', why: 'sign in', cwd: '/w', seconds: 60, key: publicKey, ...changes }
   return { privateKey, request, ...encodeRequest(request) }
 }
 const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'g'))
@@ -94,6 +101,41 @@ test('malformed requests for fields are ignored', () => {
   ]
   for (const changes of bad) assert.equal(findRequest(makeFields(changes).text.split('\n')), null, JSON.stringify(changes))
   assert.equal(validRequest({ ...makeFields().request, v: 3 }), false)
+})
+test('a request for a site is found as it was asked, always in the same order, and an answer sealed for it opens', () => {
+  const key = 'N94RP53U3rGJwpWnWp0Vn9G3eUqt4vgMqbl2_Dbl7U0'
+  const { request, payload } = makeSite({ key })
+  const expected = `{"v":2,"use":"site","origin":"https://login.example:8443","app":"Example","account":"work","fields":[{"name":"email","to":["#email"]},{"name":"password","to":["#pass","input[name=\\"again\\"]"]}],"submit":"#enter","why":"sign in","cwd":"/w","seconds":60,"key":"${key}"}`
+  assert.equal(Buffer.from(payload, 'base64url').toString(), expected)
+  assert.equal(encodeRequest({ cdp: 'http://127.0.0.1:1', tab: 'T', ...Object.fromEntries(Object.entries(request).reverse()) }).payload, payload)
+  for (const changes of [{}, { account: '' }, { submit: 'x'.repeat(300) }, { origin: 'https://xn--bcher-kva.example' }]) {
+    const asked = makeSite(changes)
+    const found = findRequest(asked.text.split('\n').flatMap((line) => wrap(line, 40)))
+    assert.deepEqual(found.request, asked.request)
+    assert.equal(found.moved, false)
+    assert.equal(unseal(seal(VALUE, found), asked.privateKey, asked.payload), VALUE)
+  }
+  assert.equal(labelOf(request), 'Example (work)')
+  assert.deepEqual(readAnswer(request, '{"email":"a","password":"b"}'), { email: 'a', password: 'b' })
+  assert.equal(findRequest([...makeSite().text.split('\n'), MOVED]).moved, true)
+})
+test('malformed requests for a site are ignored', () => {
+  const field = (name, ...to) => ({ name, to })
+  const origins = ['http://login.example', 'https://login.example/', 'https://login.example/in', 'https://Login.example', 'https://ana@login.example', 'https://login.example:443', 'https://login.example?x', 'https://bücher.example', 'login.example', 'null', '', 5, undefined]
+  const bad = [
+    ...origins.map((origin) => ({ origin })),
+    ...['', ' ', '#a ', '#a\n', 'x'.repeat(301), 5, undefined, '#pass'].map((submit) => ({ submit })),
+    ...[[], [field('password')], [field('password', '')], [field('password', ' #a')], [field('password', '#a\x07')], [field('password', 'x'.repeat(301))], [field('password', '#a', '#a')],
+      [field('email', '#a'), field('password', '#a')], [field('password', '#a'), field('password', '#b')], [{ name: 'password', env: ['A'] }], [field('Password', '#a')]].map((fields) => ({ fields })),
+    { argv: ['true'] }, { path: '/bin' }, { app: '' }, { account: ' a' }, { why: ' ' }, { cwd: 5 }, { seconds: 0 }, { key: 'AAAA' }, { use: 'command' }
+  ]
+  for (const changes of bad) {
+    // Not through `encodeRequest`, which leaves out what does not belong in a request.
+    const payload = Buffer.from(JSON.stringify({ ...makeSite().request, ...changes })).toString('base64url')
+    assert.equal(findRequest(['COFRE-BEGIN', payload, 'COFRE-END']), null, JSON.stringify(changes))
+  }
+  for (const origin of origins) assert.equal(isOrigin(origin), false, String(origin))
+  for (const origin of ['https://login.example', 'https://login.example:8443', 'https://127.0.0.1:1']) assert.equal(isOrigin(origin), true, origin)
 })
 test('an answer has exactly the fields asked, each one line of text', () => {
   const { request } = makeFields()

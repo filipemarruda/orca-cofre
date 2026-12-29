@@ -3,11 +3,11 @@ on: [push, pull_request]
 permissions: { contents: read }
 jobs:
   agent:
-    strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }
+    strategy: { matrix: { os: [ubuntu-latest, macos-latest], node: [20, 22] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
-        with: { node-version: 20 }
-      - run: npm test
+        with: { node-version: '${{ matrix.node }}' }
+      - run: npm test # `fill` needs Node 22 and the Chrome these machines have; on 20 its tests are skipped

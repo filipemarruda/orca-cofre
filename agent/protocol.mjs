@@ -5,7 +5,7 @@
 // only for the request, and the exact command, that the person saw.
 //
 // Version 1 asks for one value by the name of its variable. Version 2 asks for fields of an account
-// of an app, and its answer is the JSON of `{ field: value }`.
+// of an app, for a command or for the page of a site, and its answer is the JSON of `{ field: value }`.
 import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto'
 
 /** Orca keeps only part of a very long line, so the announcement is printed in short ones. */
@@ -18,6 +18,8 @@ const ANSWER = /COFRE1:([\w-]+)/
 
 export const TITLE = 'cofre-request'
 export const TAKEN = 'COFRE-TAKEN'
+/** The page of a site is not the one that asked any more, so nothing was filled. */
+export const MOVED = 'COFRE-MOVED'
 export const REJECTED = 'COFRE-REJECTED'
 export const CLOSED = 'COFRE-CLOSED'
 /** How long the terminal stays open after the end. The plugin must read how it ended within this. */
@@ -31,17 +33,27 @@ export const MAX_VALUE_BYTES = 8192
 const isText = (value) => typeof value === 'string'
 const isLabel = (value, min, max) => isText(value) && value.length >= min && value.length <= max && value.trim() === value && !/\p{Cc}/u.test(value)
 const unique = (values) => new Set(values).size === values.length
-function validFields(fields) {
+const isVariable = (value) => isText(value) && NAME.test(value)
+const isSelector = (value) => isLabel(value, 1, 300)
+/** Fields that each go to one or more places, listed in `key`. */
+function validFields(fields, key, isPlace) {
   return Array.isArray(fields) && fields.length > 0 && fields.length <= MAX_FIELDS &&
-    fields.every((field) => isText(field?.name) && FIELD.test(field.name) && Array.isArray(field.env) && field.env.length > 0 &&
-      field.env.every((name) => isText(name) && NAME.test(name))) &&
-    unique(fields.map(({ name }) => name)) && unique(fields.flatMap(({ env }) => env))
+    fields.every((field) => isText(field?.name) && FIELD.test(field.name) && Array.isArray(field[key]) && field[key].length > 0 && field[key].every(isPlace)) &&
+    unique(fields.map(({ name }) => name)) && unique(fields.flatMap((field) => field[key]))
+}
+/** Whether this is the origin of a secure page, exactly as a browser writes it. */
+export function isOrigin(text) {
+  try { return isText(text) && text.startsWith('https://') && new URL(text).origin === text } catch { return false }
 }
 /** Both sides check a request with this: the script what it was asked, the plugin what it found. */
-export function validRequest({ v = 1, name, use, app, account, fields, why, argv, cwd, path, seconds }) {
-  const asks = v === 1 ? isText(name) && NAME.test(name) : v === 2 && use === 'command' && isLabel(app, 1, 80) && isLabel(account, 0, 120) && validFields(fields)
-  return asks && isText(why) && why.trim() !== '' && why.length <= MAX_WHY && isText(cwd) && isText(path) &&
-    Array.isArray(argv) && argv.length > 0 && argv.every(isText) && Number.isInteger(seconds) && seconds >= 1 && seconds <= 86_400
+export function validRequest({ v = 1, name, use, origin, app, account, fields, submit, why, argv, cwd, path, seconds }) {
+  const forCommand = isText(path) && Array.isArray(argv) && argv.length > 0 && argv.every(isText)
+  const forAccount = v === 2 && isLabel(app, 1, 80) && isLabel(account, 0, 120)
+  const asks = v === 1 ? isVariable(name) && forCommand
+    : use === 'command' ? forAccount && validFields(fields, 'env', isVariable) && forCommand
+      : use === 'site' && forAccount && isOrigin(origin) && validFields(fields, 'to', isSelector) && isSelector(submit) &&
+        !fields.some(({ to }) => to.includes(submit)) && argv === undefined && path === undefined
+  return asks && isText(why) && why.trim() !== '' && why.length <= MAX_WHY && isText(cwd) && Number.isInteger(seconds) && seconds >= 1 && seconds <= 86_400
 }
 
 /** Fields that are no secret: they may be shown. */
@@ -65,7 +77,8 @@ export function createKey() {
 const publicKeyFrom = (x) => createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x }, format: 'jwk' })
 
 /** Only what a request of its version says, always in the same order. */
-function contentOf({ v = 1, name, use, app, account, fields, why, argv, cwd, path, seconds, key }) {
+function contentOf({ v = 1, name, use, origin, app, account, fields, submit, why, argv, cwd, path, seconds, key }) {
+  if (use === 'site') return { v, use, origin, app, account, fields, submit, why, cwd, seconds, key }
   return { v, ...(v === 1 ? { name } : { use, app, account, fields }), why, argv, cwd, path, seconds, key }
 }
 /** `payload` is the exact text both sides feed to the key derivation. */
@@ -92,6 +105,7 @@ export function findRequest(lines) {
       payload,
       closed: text.includes(CLOSED),
       taken: text.includes(TAKEN),
+      moved: text.includes(MOVED),
       rejections: text.split(REJECTED).length - 1
     }
   } catch {

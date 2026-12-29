@@ -1,6 +1,6 @@
 {
   "name": "orca-cofre",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "private": true,
   "description": "Agent-side command of the Cofre plugin for Orca",
   "license": "MIT",

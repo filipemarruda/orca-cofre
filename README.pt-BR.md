@@ -107,7 +107,7 @@ Veja [Develop](README.md#develop), em inglês.
 ## Vários campos em um pedido (prévia)
 
 Um pedido pode levar vários campos de uma conta, e uma única resposta preenche todos. Isto precisa da
-versão de prévia: `npm install -g github:filipemarruda/orca-cofre#v0.3.0-rc.1`
+versão de prévia: `npm install -g github:filipemarruda/orca-cofre#v0.3.0-rc.2`
 
 ```bash
 orca-cofre request --app github.com --account trabalho --field username=GH_USER --field password=GH_PASS \
@@ -121,5 +121,47 @@ orca-cofre request --app github.com --account trabalho --field username=GH_USER 
   fale a versão 2 do protocolo em [agent/protocol.mjs](agent/protocol.mjs). As mensagens do comando o chamam
   de "your Cofre page". Ele deve remover os espaços em volta de cada valor, ou a resposta é recusada.
 - Todos os valores de uma resposta juntos podem ter até 8 KB.
+
+## Entrar em um site (prévia)
+
+O `fill` digita o login em uma página que o agente deixou aberta e aperta o botão. O agente nunca recebe a
+senha: ele fica sabendo se a página foi preenchida, se os campos secretos sumiram e onde a página terminou
+(`https`, nome e porta, nunca o endereço inteiro). Está na mesma versão de prévia e também precisa de um
+programa seu que responda.
+
+```bash
+orca-cofre fill --cdp http://127.0.0.1:9222 --app "Exemplo" --account ana@example.com \
+  --field email='#email' --field password='#senha' --submit '#entrar' \
+  --why "baixar a fatura" --background
+```
+
+- Precisa do Node 22 e de um navegador Chromium (Chrome, Chromium) na mesma máquina, com uma porta local de
+  controle: `--remote-debugging-port=9222`. Só `http://127.0.0.1:PORTA` é aceito.
+- A página precisa ser `https` e ficar aberta até você responder, por até 2 horas (`--timeout`). Se a aba
+  fechar ou for para outro site, o pedido termina. Com mais de uma aba aberta, escolha uma com `--tab ID`.
+- Cada seletor deve achar exatamente um elemento. `password` só vai em campo de senha. Repita um campo para
+  preencher mais lugares. Campos dentro de `iframe` ou de shadow DOM não são suportados.
+- O pedido leva o endereço que o navegador informou, não um que o agente escreveu. Antes de digitar, o comando
+  confere de novo o endereço e os campos: se algo mudou, não preenche nada.
+- Um formulário que poria a senha no endereço da página (`GET`) é enviado por `POST`.
+- Depois de até 10 segundos, o que ainda estiver na página é apagado, também onde a página o copiou.
+
+| Código | Estado | Significado |
+|---|---|---|
+| 0 | `done` | Preencheu, e os campos secretos sumiram |
+| 1 | `done` | Preencheu, mas os campos secretos continuavam lá, ou o botão ficou desligado. Eles foram apagados |
+| 2 | | Uso errado, ou a página não pode ser preenchida como pedido; ninguém foi consultado |
+| 123 | `done` ou `lost` | Pode ter preenchido, mas ninguém viu como terminou. Leia `status`: a página ainda pode ter a senha |
+| 124 | `expired` | Ninguém respondeu a tempo |
+| 125 | `moved` | O endereço, a aba ou um campo mudou; nada foi preenchido |
+| 125 | `lost`, ou nenhum | O navegador, o Orca ou o terminal falhou; nada foi preenchido |
+| 126 | `declined` | A pessoa recusou |
+
+Nenhum código prova que o login deu certo. O agente deve olhar a página antes de dizer isso ou de pedir de novo.
+
+**O que ele não protege:** um agente que controla o navegador poderia ler o campo no instante do envio, ou
+continuar usando a conta depois de entrar. A proteção é contra acidentes, não contra um agente mal-intencionado
+ou enganado por uma página. Leia o endereço antes de responder. Com um pedido aberto, não grave a tela, vídeo,
+traces nem o tráfego de rede desse navegador: a senha estaria neles.
 
 [MIT](LICENSE)

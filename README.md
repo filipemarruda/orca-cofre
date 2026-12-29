@@ -100,7 +100,7 @@ orca-cofre: done, exit 0: released; the command exited with 0
 ## Develop
 
 ```bash
-npm test                 # the command, in a real terminal (Linux or macOS; needs python3)
+npm test                 # the command, in a real terminal (Linux or macOS; needs python3, and Chrome for `fill`)
 orca plugin validate .   # the plugin
 orca plugin test .
 orca plugin check .
@@ -116,7 +116,7 @@ holds the state and saved secrets, and `src/panel.tsx` is what you see.
 ## Several fields in one request (preview)
 
 A request can ask for several fields of one account, and one answer fills them all. This needs the preview
-version: `npm install -g github:filipemarruda/orca-cofre#v0.3.0-rc.1`
+version: `npm install -g github:filipemarruda/orca-cofre#v0.3.0-rc.2`
 
 ```bash
 orca-cofre request --app github.com --account work --field username=GH_USER --field password=GH_PASS \
@@ -130,5 +130,47 @@ orca-cofre request --app github.com --account work --field username=GH_USER --fi
   speaks version 2 of the protocol in [agent/protocol.mjs](agent/protocol.mjs). The messages of the command
   call it "your Cofre page". It must remove the spaces around each value, or the answer is refused.
 - All the values of one answer together can have up to 8 KB.
+
+## Sign in to a website (preview)
+
+`fill` types the login into a page the agent has open, and presses the button. The agent never gets the
+password: it learns whether the page was filled, whether the secret fields are gone, and where the page ended
+(`https`, name and port, never the full address). It is in the same preview version and also needs an answerer
+of your own.
+
+```bash
+orca-cofre fill --cdp http://127.0.0.1:9222 --app "Example" --account ana@example.com \
+  --field email='#email' --field password='#password' --submit '#sign-in' \
+  --why "download the invoice" --background
+```
+
+- It needs Node 22 and a Chromium browser (Chrome, Chromium) on the same machine with a local control port:
+  `--remote-debugging-port=9222`. Only `http://127.0.0.1:PORT` is accepted.
+- The page must be `https` and stay open until you answer, up to 2 hours (`--timeout`). If the tab closes or
+  goes to another site, the request ends. With more than one tab open, choose one with `--tab ID`.
+- Each selector must match exactly one element. `password` goes only in a password field. Repeat a field to
+  fill more places. Fields inside an `iframe` or a shadow DOM are not supported.
+- The request carries the address the browser gave, not one the agent wrote. Before it types, the command
+  checks the address and the fields again: if something changed, it fills nothing.
+- A form that would put the password in the page's address (`GET`) is sent by `POST`.
+- After up to 10 seconds, what is still in the page is erased, also where the page copied it.
+
+| Exit code | State | Meaning |
+|---|---|---|
+| 0 | `done` | Filled, and the secret fields are gone |
+| 1 | `done` | Filled, but the secret fields were still there, or the button stayed off. They were cleared |
+| 2 | | Wrong use, or the page cannot be filled as asked; nobody was asked |
+| 123 | `done` or `lost` | It may have been filled, but nobody saw how it ended. Read `status`: the page may still have the password |
+| 124 | `expired` | Nobody answered in time |
+| 125 | `moved` | The address, the tab or a field changed; nothing was filled |
+| 125 | `lost`, or none | The browser, Orca or the terminal failed; nothing was filled |
+| 126 | `declined` | The person declined |
+
+No code proves that the login worked. The agent must look at the page before it says so or asks again.
+
+**What it does not protect:** an agent that controls the browser could read the field at the moment it is
+sent, or go on using the account once inside. This guards against accidents, not against an agent that means
+harm or was fooled by a page. Read the address before you answer. While a request is open, do not record the
+screen, video, traces or network traffic of that browser: the password would be in them.
 
 [MIT](LICENSE)

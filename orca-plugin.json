@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "cofre",
   "name": "Cofre",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "description": "An agent asks for a secret, on this computer, in WSL or on a paired Orca server. You see the exact command, type the value here and release it. The agent only gets masked output.",
   "author": { "name": "Filipe Marruda", "url": "https://github.com/filipemarruda" },
   "homepage": "https://github.com/filipemarruda/orca-cofre",

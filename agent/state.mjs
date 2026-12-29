@@ -9,7 +9,7 @@ import { labelOf } from './protocol.mjs'
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
 const CODE = new RegExp(`^[${ALPHABET}]{8}$`)
 const KEEP_MS = 7 * 24 * 3600 * 1000
-/** `unfinished`: the value was released, so the command may have done part of its work. */
+/** `unfinished`: the value was released, so the command may have done part of its work, or the page may have been filled. */
 export const EXIT = { usage: 2, unfinished: 123, expired: 124, failed: 125, declined: 126, notFound: 127 }
 
 // Processes talk through files in a private folder; a rename makes each one appear whole.
@@ -56,6 +56,11 @@ export function readState(code) {
   const result = readJson(dir, 'result.json') // after the check above: a last result is not missed
   const answer = (state, exit, status) => ({ code, name: labelOf(job), state, exit, status, stdout: result?.stdout ?? '', stderr: result?.stderr ?? '' })
   if (result) return answer(result.state, result.code, result.status)
+  if (job.use === 'site' && !lives) {
+    return terminal.released ? answer('lost', EXIT.unfinished, 'the terminal was killed; the page may have been filled, and may still have the password')
+      : answer('lost', EXIT.failed, 'the terminal was killed before an answer; nothing was filled')
+  }
+  if (job.use === 'site' && terminal.released) return answer('running', null, 'released; the page is being filled')
   if (lives) return terminal.released ? answer('running', null, 'released; the command is running') : answer('waiting', null, 'waiting for an answer')
   return terminal.released
     ? answer('lost', EXIT.unfinished, 'released, but the terminal was killed; the command may have done part of the work, or still be running')
