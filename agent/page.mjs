@@ -1,7 +1,7 @@
 // What runs inside the page of a site. Only the text of a function gets there, so none may use anything
 // from outside, except the helpers that `inPage` sends along with each.
 //
-// A place is `{ selector, password, value }`: `password` when only a password field will do.
+// A place is `{ selector, password, secret, value }`: `password` when only a password field will do.
 
 /** The only element a selector matches, or a text with the reason why there is none. */
 function find(selector) {
@@ -40,13 +40,37 @@ function usePost(form, button) {
   if (form instanceof HTMLFormElement && get.call(form) === 'get') set.call(form, 'post')
   if (button?.formMethod === 'get') button.formMethod = 'post'
 }
-/** The attribute counts too: some pages copy the value there, where the HTML shows it. */
-function holders(secrets) {
-  const holds = (text) => secrets.some((secret) => text.includes(secret))
-  return [...document.querySelectorAll('input, textarea')].filter((field) => holds(field.value) || holds(field.defaultValue))
+/**
+ * The fields with something secret. One that was asked for has it whatever its text is now, as the page may
+ * have cut or masked it. A short value is also part of texts that have nothing to do with it. The attribute
+ * counts too: some pages copy the value there, where the HTML shows it.
+ */
+function holders(secrets, selectors) {
+  const holds = (text) => secrets.some((secret) => (secret.length < 6 ? text === secret : text.includes(secret)))
+  const asked = (field) => field instanceof HTMLInputElement && selectors.some((selector) => field.matches(selector))
+  return [...document.querySelectorAll('input, textarea')].filter((field) => {
+    const texts = [field.value, field.defaultValue].filter(Boolean)
+    return texts.some(holds) || (texts.length > 0 && asked(field))
+  })
+}
+function empty(fields) {
+  for (const field of fields) {
+    write(field, '')
+    field.defaultValue = ''
+  }
+}
+/**
+ * Going back may show the page just as it was left. What was sent is not touched: the page is only left once
+ * the next one comes. The values are read then, so that none stays here in a page that is never left.
+ */
+function emptyWhenLeft(selectors) {
+  addEventListener('pagehide', () => {
+    const secrets = holders([], selectors).flatMap(({ value, defaultValue }) => [value, defaultValue]).filter(Boolean)
+    empty(holders(secrets, selectors))
+  }, { once: true })
 }
 
-const helpers = [find, isShown, wrong, wrongPage, write, usePost, holders].join('\n')
+const helpers = [find, isShown, wrong, wrongPage, write, usePost, holders, empty, emptyWhenLeft].join('\n')
 const inPage = (fn) => ({ toString: () => `function (...args) {\n${helpers}\nreturn (${fn})(...args)\n}` })
 
 /** Where the page is, and `wrong` when it cannot be filled. */
@@ -55,7 +79,7 @@ export const look = inPage(function look(places, submit) {
 })
 
 /**
- * Checks and fills in one step. `wrong`: nothing was written. `stopped`: only part was. After `before`, in
+ * Checks and fills in one step. `wrong`: nothing was written. `stopped`: only part was taken. After `before`, in
  * milliseconds, it writes nothing: the terminal may have given up on a browser that froze, and be gone.
  */
 export const fill = inPage(function fill(origin, places, submit, before) {
@@ -64,12 +88,14 @@ export const fill = inPage(function fill(origin, places, submit, before) {
   const problem = wrongPage(places, submit)
   if (problem) return { wrong: problem }
   usePost(find(submit).form, find(submit))
+  emptyWhenLeft(places.filter(({ secret }) => secret).map(({ selector }) => selector))
   for (const [i, place] of places.entries()) {
     // One at a time, as if typed. The page reacts to each, and may change the next field.
     if (i > 0 && (location.origin !== origin || wrong(place))) return { stopped: true }
     const field = find(place.selector)
     usePost(field.form)
     write(field, place.value)
+    if (field.value === '') return { stopped: true }
   }
   return {}
 })
@@ -87,14 +113,11 @@ export const press = inPage(function press(origin, submit) {
 /** Whether something secret is still in the page: a value, in any field, or one of the fields asked for it. */
 export const left = inPage(function left(secrets, selectors) {
   const shown = selectors.some((selector) => [...document.querySelectorAll(selector)].some((field) => field instanceof HTMLInputElement && isShown(field)))
-  return { origin: location.origin, loaded: document.readyState === 'complete', left: shown || holders(secrets).length > 0 }
+  return { origin: location.origin, loaded: document.readyState === 'complete', left: shown || holders(secrets, selectors).length > 0 }
 })
 
-/** Empties every field with a secret value, and says whether none has one now. */
-export const clear = inPage(function clear(secrets) {
-  for (const field of holders(secrets)) {
-    write(field, '')
-    field.defaultValue = ''
-  }
-  return { origin: location.origin, cleared: holders(secrets).length === 0 }
+/** Empties every field with something secret, and says whether none has any now. */
+export const clear = inPage(function clear(secrets, selectors) {
+  empty(holders(secrets, selectors))
+  return { origin: location.origin, cleared: holders(secrets, selectors).length === 0 }
 })

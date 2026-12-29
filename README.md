@@ -153,11 +153,12 @@ orca-cofre fill --cdp http://127.0.0.1:9222 --app "Example" --account ana@exampl
 - The request carries the address the browser gave, not one the agent wrote. Before it types, the command
   checks the address and the fields again: if something changed, it fills nothing.
 - A form that would put the password in the page's address (`GET`) is sent by `POST`.
-- After up to 10 seconds, what is still in the page is erased, also where the page copied it.
+- After up to 10 seconds, what is still in the page is erased, also where the page copied it. The secret
+  fields are emptied too when the page is left, so that going back does not show them filled.
 
 | Exit code | State | Meaning |
 |---|---|---|
-| 0 | `done` | Filled, and the secret fields are gone |
+| 0 | `done` | Filled, and the secret fields are gone. With only `username` or `email` there are none, and `status` says so |
 | 1 | `done` | Filled, but the secret fields were still there, or the button stayed off. They were cleared |
 | 2 | | Wrong use, or the page cannot be filled as asked; nobody was asked |
 | 123 | `done` or `lost` | It may have been filled, but nobody saw how it ended. Read `status`: the page may still have the password |

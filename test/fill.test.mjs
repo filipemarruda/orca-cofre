@@ -12,6 +12,7 @@ import { after, before, test as nodeTest } from 'node:test'
 import { connect, tabs } from '../agent/cdp.mjs'
 import { fill } from '../agent/page.mjs'
 import { findRequest, seal } from '../agent/protocol.mjs'
+import { siteTask } from '../agent/site.mjs'
 
 const SHOP = 'https://loja.example'
 const OTHER = 'https://outra.example'
@@ -369,6 +370,74 @@ test('a page that changes a field between two of them is not sent', async () => 
   assert.deepEqual(posted('/in/turns'), [])
   await assertClean(shared, tab)
 })
+test('a page that changes what is typed is cleared too, whether it stays or hides the form', async () => {
+  const typed = { cut: 'p.value = p.value.slice(0, 5)', masked: "p.value = p.value.split('').join('-')" }
+  const refused = { stays: '', hides: "f.style.display = 'none'" }
+  await Promise.all(Object.entries(typed).flatMap(([how, change]) => Object.entries(refused).map(async ([then, act]) => {
+    const tab = await openTab(page(`/${how}-${then}`, { script: `p.oninput = () => { ${change}; p.setAttribute('value', p.value) }; f.onsubmit = (event) => { event.preventDefault(); window.sent = p.value; ${act} }` }))
+    const run = await ask(tab)
+    await run.release()
+    assert.deepEqual(await run.end(), cleared(), `${how}, ${then}`)
+    assert.ok(await evaluate(shared, tab, 'sent'))
+    assert.deepEqual(await evaluate(shared, tab, "[e.value, p.value, p.getAttribute('value')]"), ['ana', '', ''], `${how}, ${then}`)
+  })))
+})
+test('a field that the page fills again is not told as cleared', async () => {
+  const run = await ask(await openTab(page('/refills', { script: "p.oninput = () => { p.value = 'xx' + p.value.slice(0, 5) }; f.onsubmit = (event) => event.preventDefault()" })))
+  await run.release()
+  assert.deepEqual(await run.end(), { state: 'done', exit: 123, status: 'filled; the secret fields could not be cleared, so the page may still have them' })
+})
+test('a short value is looked for as a whole text, not inside others', async () => {
+  const more = '<input id=copy><input id=order value="order 12345">'
+  const enters = await openTab(page('/short-in', { more, script: "f.onsubmit = (event) => { event.preventDefault(); p.remove() }" }))
+  const stays = await openTab(page('/short-stay', { more, script: 'f.onsubmit = (event) => { event.preventDefault(); copy.value = p.value; p.remove() }' }))
+  for (const [tab, exit] of [[enters, 0], [stays, 1]]) {
+    const run = await ask(tab, { fields: ['--field', 'code=#p'] })
+    await run.release({ code: '1234' })
+    assert.equal((await run.end()).exit, exit)
+    assert.deepEqual(await evaluate(shared, tab, '[copy.value, order.value]'), ['', 'order 12345'])
+  }
+})
+test('a field that does not take its value is not sent', async () => {
+  const tab = await openTab(page('/number', { attributes: 'method=post action=/in/number', more: '<input id=n name=n type=number>' }))
+  const run = await ask(tab, { fields: [...FIELDS, '--field', 'code=#n'] })
+  await run.release({ ...VALUES, code: 'abc' })
+  const { state, exit, status } = await run.end()
+  assert.deepEqual([state, exit], ['done', 1])
+  assert.match(status, /^filled only in part/)
+  assert.deepEqual(posted('/in/number'), [])
+  await assertClean(shared, tab)
+})
+test('a page too busy to be pressed at first is pressed once it answers', async () => {
+  const busy = 'setTimeout(() => { for (const end = Date.now() + 2600; Date.now() < end;); })'
+  const run = await ask(await openTab(page('/busy', { attributes: 'method=post action=/in/busy', script: `p.addEventListener('input', () => { if (p.value) ${busy} })` })))
+  await run.release()
+  assert.equal((await run.end()).exit, 0)
+  assert.equal(posted('/in/busy').length, 1)
+})
+test('a request without a secret field says nothing about secret fields', async () => {
+  const fields = ['--field', 'email=#e']
+  const next = await openTab(page('/first-step', { attributes: 'method=post action=/in/first-step' }))
+  const off = await openTab(page('/first-off', { button: '<button id=b disabled>Next</button>' }))
+  for (const [tab, exit, status] of [[next, 0, `filled; no secret field was asked for; the page is now at ${OTHER}`], [off, 1, `filled, but the button stayed off; no secret field was asked for; the page is now at ${SHOP}`]]) {
+    const run = await ask(tab, { fields })
+    await run.release({ email: 'ana' })
+    assert.deepEqual(await run.end(), { state: 'done', exit, status })
+  }
+  assert.deepEqual(posted('/in/first-step'), [{ email: 'ana', password: '' }])
+})
+test('going back to the page that was sent does not bring the password back', async () => {
+  const tab = await openTab(page('/back', { attributes: 'method=post action=/in/back', more: '<input id=copy type=hidden><input id=t name=code>',
+    script: "p.addEventListener('input', () => { copy.value = p.value }); addEventListener('pageshow', (event) => { window.kept = event.persisted })" }))
+  const run = await ask(tab, { fields: [...FIELDS, '--field', 'code=#t'] })
+  await run.release({ ...VALUES, code: 'FAKE-code-123' })
+  assert.equal((await run.end()).exit, 0)
+  assert.deepEqual(posted('/in/back'), [{ ...VALUES, code: 'FAKE-code-123' }])
+  await evaluate(shared, tab, 'history.back()')
+  await until(() => evaluate(shared, tab, "location.pathname === '/back' && document.readyState === 'complete'").catch(() => false), 'the page before')
+  assert.equal(await evaluate(shared, tab, 'kept'), true, 'Chrome loaded the page again, so this shows nothing')
+  assert.deepEqual(await evaluate(shared, tab, '[e.value, p.value, copy.value, t.value]'), ['ana', '', '', ''])
+})
 
 // ---- Nothing filled
 
@@ -451,6 +520,28 @@ test('a browser that freezes while it fills: nobody says that nothing happened',
   assert.deepEqual([state, exit], ['done', 123])
   assert.match(status, /may have been filled/)
   signal(browser.child, 'SIGKILL')
+})
+test('an answer that does not say whether the page was filled is not told as moved', async (t) => {
+  const port = await listen(http.createServer((_request, response) =>
+    response.end(JSON.stringify([{ id: 'T', type: 'page', url: `${SHOP}/`, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/T` }]))))
+  // A browser that answers the call that fills with nothing, and closes.
+  t.mock.property(globalThis, 'WebSocket', class extends EventTarget {
+    static OPEN = 1
+    readyState = 1
+    constructor() { super(); setTimeout(() => this.dispatchEvent(new Event('open'))) }
+    send(text) {
+      const { id, method } = JSON.parse(text)
+      const result = { 'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } }, 'Page.createIsolatedWorld': { executionContextId: 1 } }[method] ?? {}
+      if (method === 'Runtime.callFunctionOn') this.readyState = 3
+      setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id, result }) })))
+    }
+    close() {}
+  })
+  let taken = false
+  const ended = await new Promise((end) => {
+    siteTask({ job: { cdp: `http://127.0.0.1:${port}`, tab: 'T', origin: SHOP, fields: [{ name: 'password', to: ['#p'] }], submit: '#b' }, release() {}, taken() { taken = true }, end }).start({ password: PASSWORD })
+  })
+  assert.deepEqual([taken, ended], [true, { code: 123, status: 'the browser gave no answer; the page may have been filled; then the tab or the browser closed' }])
 })
 test('a call that comes too late writes nothing, and one to a closed tab is known not to have run', async () => {
   const tab = await openTab(page('/late-call') + '?private#private')

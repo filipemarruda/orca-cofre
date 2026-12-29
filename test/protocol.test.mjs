@@ -70,6 +70,13 @@ test('version 1 is byte for byte what it was, and still opens answers made befor
     assert.equal(validRequest(request), true)
   }
 })
+test('version 1 with the use of a later version is read as version 1', () => {
+  const { request } = make()
+  for (const use of ['site', 'command']) {
+    const payload = Buffer.from(JSON.stringify({ ...request, use, origin: 'https://login.example' })).toString('base64url')
+    assert.deepEqual(findRequest(['COFRE-BEGIN', payload, 'COFRE-END']).request, request)
+  }
+})
 test('a request for fields is found as it was asked, and an answer sealed for it opens', () => {
   for (const changes of [{}, { account: '' }, { app: 'x'.repeat(80), account: 'é'.repeat(120) }, { fields: 'abcdefgh'.split('').map((name) => ({ name, env: [name.toUpperCase()] })) }]) {
     const asked = makeFields(changes)

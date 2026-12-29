@@ -144,11 +144,12 @@ orca-cofre fill --cdp http://127.0.0.1:9222 --app "Exemplo" --account ana@exampl
 - O pedido leva o endereço que o navegador informou, não um que o agente escreveu. Antes de digitar, o comando
   confere de novo o endereço e os campos: se algo mudou, não preenche nada.
 - Um formulário que poria a senha no endereço da página (`GET`) é enviado por `POST`.
-- Depois de até 10 segundos, o que ainda estiver na página é apagado, também onde a página o copiou.
+- Depois de até 10 segundos, o que ainda estiver na página é apagado, também onde a página o copiou. Os campos
+  secretos também são esvaziados quando a página é deixada, para que voltar não os mostre preenchidos.
 
 | Código | Estado | Significado |
 |---|---|---|
-| 0 | `done` | Preencheu, e os campos secretos sumiram |
+| 0 | `done` | Preencheu, e os campos secretos sumiram. Só com `username` ou `email` não há nenhum, e o `status` diz isso |
 | 1 | `done` | Preencheu, mas os campos secretos continuavam lá, ou o botão ficou desligado. Eles foram apagados |
 | 2 | | Uso errado, ou a página não pode ser preenchida como pedido; ninguém foi consultado |
 | 123 | `done` ou `lost` | Pode ter preenchido, mas ninguém viu como terminou. Leia `status`: a página ainda pode ter a senha |

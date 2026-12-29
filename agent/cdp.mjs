@@ -3,7 +3,10 @@
 // repeat the call, and that has the values.
 
 const LIMIT_MS = 2000
-/** What the browser says when the page a call was meant for is gone, so that it ran nowhere. */
+/**
+ * What the browser says when the page a call was meant for is gone, so that it ran nowhere. It looks again
+ * after running, but a top page cannot end its own context inside a call that never waits, as all here are.
+ */
 const NO_CONTEXT = 'Cannot find context with specified id'
 
 /** `ran`: whether what was asked may have run in the page. `closed`: the tab cannot be reached any more. */

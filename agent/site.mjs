@@ -16,7 +16,7 @@ const TAB_CHECK_MS = Number(process.env.COFRE_TAB_CHECK_MS) || 15_000
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms) })
 
 const placesOf = ({ fields }, values = {}) =>
-  fields.flatMap(({ name, to }) => to.map((selector) => ({ selector, password: name === 'password', value: values[name] })))
+  fields.flatMap(({ name, to }) => to.map((selector) => ({ selector, password: name === 'password', secret: !isVisible(name), value: values[name] })))
 
 /** Puts the tab and the origin of its page in the job, or gives the reason why it cannot be asked for. */
 export async function findPage(job) {
@@ -43,6 +43,7 @@ export async function findPage(job) {
   } finally { page?.close() }
 }
 
+const NO_SECRET = 'no secret field was asked for'
 const moved = (why) => ({ state: 'moved', code: EXIT.failed, status: `${why}; nothing was filled` })
 
 /**
@@ -79,9 +80,9 @@ export function siteTask({ job, release, taken, end }) {
         const { wrong, stopped } = await page.call(fill, job.origin, placesOf(job, values), job.submit, Date.now() + STEP_MS)
         if (wrong) return moved(wrong)
         watch = !stopped
-        if (stopped) done = 'filled only in part, as the page changed meanwhile'
+        if (stopped) done = 'filled only in part, as the page changed or did not take a value'
       } catch (error) {
-        if (!error.ran) return moved(error.message)
+        if (error.ran === false) return moved(error.message)
         sure = false
         done = 'the browser gave no answer; the page may have been filled'
       }
@@ -89,30 +90,32 @@ export function siteTask({ job, release, taken, end }) {
 
       const hidden = job.fields.filter(({ name }) => !isVisible(name))
       const secrets = hidden.map(({ name }) => values[name])
+      const selectors = hidden.flatMap(({ to }) => to)
       if (watch) {
         const button = await pressWhenOn(page)
         if (button === 'off') done = 'filled, but the button stayed off'
         if (button === 'gone') done = 'filled, but the button was gone'
-        if (button !== 'off') {
-          const seen = await whenGone(page, secrets, hidden.flatMap(({ to }) => to))
-          if (seen.gone) return { code: 0, status: `${done}; the secret fields are gone; the page is now at ${seen.origin}` }
+        if (button === 'missed') done = 'filled, but the button could not be pressed'
+        if (button === 'pressed' || button === 'gone') {
+          const seen = await whenGone(page, secrets, selectors)
+          if (seen.gone) return { code: 0, status: `${done}; ${hidden.length ? 'the secret fields are gone' : NO_SECRET}; the page is now at ${seen.origin}` }
           if (!seen.left && !seen.closed && !halted) { sure = false; done += ', but the page did not settle in time' }
         }
       }
       if (halted) done += '; stopped before the end'
-      const last = await clearAll(page, secrets, watch ? CLEAR_MS : GONE_MS)
+      const last = await clearAll(page, secrets, selectors, watch ? CLEAR_MS : GONE_MS)
       if (last.closed) return { code: EXIT.unfinished, status: `${done}; then the tab or the browser closed` }
-      if (!last.cleared) return { code: EXIT.unfinished, status: `${done}; the secret fields could not be cleared, so the page may still have them` }
-      return { code: sure && !halted ? 1 : EXIT.unfinished,
-        status: `${done}; the secret fields ${done === 'filled' ? 'were still there and ' : ''}were cleared; the page is now at ${last.origin}` }
+      if (!last.cleared) return { code: EXIT.unfinished, status: `${done}; ${hidden.length ? 'the secret fields could not be cleared, so the page may still have them' : 'then the page gave no answer'}` }
+      const cleared = `the secret fields ${done === 'filled' ? 'were still there and ' : ''}were cleared`
+      return { code: sure && !halted ? 1 : EXIT.unfinished, status: `${done}; ${hidden.length ? cleared : NO_SECRET}; the page is now at ${last.origin}` }
     } finally { page.close() }
   }
 
-  /** Many sites turn the button on only after the typing. */
+  /** What `press` gave, or `missed`. Many sites turn the button on only after the typing. */
   async function pressWhenOn(page) {
     for (const until = Date.now() + BUTTON_MS; ; await sleep(200)) {
       // Without an answer it may have been pressed, and the page left: what shows next tells.
-      const button = await page.call(press, job.origin, job.submit).catch(() => 'pressed')
+      const button = await page.call(press, job.origin, job.submit).catch(({ ran }) => (ran === false ? 'missed' : 'pressed'))
       if (button === 'pressed' || halted || Date.now() > until) return button
     }
   }
@@ -128,9 +131,9 @@ export function siteTask({ job, release, taken, end }) {
     }
     return seen
   }
-  async function clearAll(page, secrets, limitMs) {
+  async function clearAll(page, secrets, selectors, limitMs) {
     for (const until = Date.now() + limitMs; ; await sleep(LOOK_MS)) {
-      const last = await page.call(clear, secrets).catch((error) => error)
+      const last = await page.call(clear, secrets, selectors).catch((error) => error)
       if (last.cleared || last.closed || Date.now() > until) return last
     }
   }

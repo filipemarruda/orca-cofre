@@ -78,7 +78,7 @@ const publicKeyFrom = (x) => createPublicKey({ key: { kty: 'OKP', crv: 'X25519',
 
 /** Only what a request of its version says, always in the same order. */
 function contentOf({ v = 1, name, use, origin, app, account, fields, submit, why, argv, cwd, path, seconds, key }) {
-  if (use === 'site') return { v, use, origin, app, account, fields, submit, why, cwd, seconds, key }
+  if (v === 2 && use === 'site') return { v, use, origin, app, account, fields, submit, why, cwd, seconds, key }
   return { v, ...(v === 1 ? { name } : { use, app, account, fields }), why, argv, cwd, path, seconds, key }
 }
 /** `payload` is the exact text both sides feed to the key derivation. */
